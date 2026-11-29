@@ -1,4 +1,5 @@
-# Publishes the PdfPig NuGet package to GitHub Packages for every commit on master that passes the build and tests.
+# Publishes the PdfPig NuGet package to GitHub Packages. Run it by hand (Actions > Publish to GitHub Packages >
+# Run workflow). It publishes the head of master, and only if "Build and test" passed for that commit.
 #
 # Version: MAJOR.MINOR.PATCH
 #   MAJOR.MINOR comes from <Version> in tools/UglyToad.PdfPig.Package/UglyToad.PdfPig.Package.csproj.
@@ -15,34 +16,25 @@
 name: Publish to GitHub Packages
 
 on:
-  # After the build and tests pass for a push to master.
-  workflow_run:
-    workflows: ["Build and test"]
-    types: [completed]
-    branches: [master]
-  # Manual run: publishes the head of master if the build and tests passed for it.
   workflow_dispatch:
 
 jobs:
   publish:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     permissions:
-      actions: read # to check the build of a manual run
+      actions: read # to check that the build passed
       contents: read
       packages: write
     steps:
-      - name: Check out the tested commit
+      # Always master, whichever branch the run was started from, so the patch number keeps growing.
+      - name: Check out master
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || 'master' }}
+          ref: master
           fetch-depth: 0 # the patch number counts the commits
           persist-credentials: false
 
-      - name: Check that the build and tests passed for a manual run
-        if: github.event_name == 'workflow_dispatch'
+      - name: Check that the build and tests passed
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
