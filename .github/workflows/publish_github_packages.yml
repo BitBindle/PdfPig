@@ -2,9 +2,16 @@
 #
 # Version: MAJOR.MINOR.PATCH
 #   MAJOR.MINOR comes from <Version> in tools/UglyToad.PdfPig.Package/UglyToad.PdfPig.Package.csproj.
-#   PATCH is the number of commits reachable from the published commit. It grows with every commit on master,
-#   never repeats, and is far above the patch numbers of the upstream PdfPig packages on nuget.org, so the
-#   same package id on both feeds never has the same version.
+#   PATCH is the number of commits reachable from the published commit. It grows with every commit on master
+#   (as long as master is never force-pushed), and is far above the patch numbers of the upstream PdfPig packages
+#   on nuget.org, so the same package id on both feeds never has the same version.
+#
+# Consumers: the feed is https://nuget.pkg.github.com/<owner>/index.json and needs a token with read:packages.
+# The package id is PdfPig, as upstream, so map it to this feed with packageSourceMapping in nuget.config:
+#   <packageSourceMapping>
+#     <packageSource key="github"><package pattern="PdfPig" /></packageSource>
+#     <packageSource key="nuget.org"><package pattern="*" /></packageSource>
+#   </packageSourceMapping>
 name: Publish to GitHub Packages
 
 on:
@@ -13,12 +20,8 @@ on:
     workflows: ["Build, test and publish draft"]
     types: [completed]
     branches: [master]
-  # Manual run, publishes the head of master.
+  # Manual run: publishes the head of master if the build and tests passed for it.
   workflow_dispatch:
-
-concurrency:
-  group: publish-github-packages
-  cancel-in-progress: false
 
 jobs:
   publish:
@@ -27,6 +30,7 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     permissions:
+      actions: read # to check the build of a manual run
       contents: read
       packages: write
     steps:
@@ -35,6 +39,20 @@ jobs:
         with:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || 'master' }}
           fetch-depth: 0 # the patch number counts the commits
+          persist-credentials: false
+
+      - name: Check that the build and tests passed for a manual run
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          passed=$(gh api "repos/${{ github.repository }}/actions/workflows/build_and_test.yml/runs?head_sha=$sha&event=push&status=success" --jq '.total_count')
+          if [ "$passed" = "0" ]; then
+            echo "::error::No successful \"Build, test and publish draft\" run for $sha on master, not publishing it."
+            exit 1
+          fi
 
       - name: Set up .NET
         uses: actions/setup-dotnet@v4
@@ -63,6 +81,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       # GitHub Packages has no symbol server, the package already contains the PDB files.
+      # The repository URL must be this repository, so GitHub links the package to it and lets this workflow push.
       - name: Pack
         run: >-
           dotnet pack tools/UglyToad.PdfPig.Package/UglyToad.PdfPig.Package.csproj
@@ -70,16 +89,22 @@ jobs:
           -p:Version=${{ steps.version.outputs.version }}
           -p:FileVersion=${{ steps.version.outputs.version }}.0
           -p:RepositoryUrl=${{ github.server_url }}/${{ github.repository }}
+          -p:PackageProjectUrl=${{ github.server_url }}/${{ github.repository }}
 
       - name: Push to GitHub Packages
-        run: >-
-          dotnet nuget push "package/*.nupkg"
-          --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
-          --api-key "${{ secrets.GITHUB_TOKEN }}"
-          --skip-duplicate
-          --no-symbols
-
-      - name: Summary
         shell: bash
         run: |
-          echo "Published **PdfPig ${{ steps.version.outputs.version }}** to GitHub Packages." >> "$GITHUB_STEP_SUMMARY"
+          version='${{ steps.version.outputs.version }}'
+          set -o pipefail
+          dotnet nuget push "package/*.nupkg" \
+            --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
+            --api-key "${{ secrets.GITHUB_TOKEN }}" \
+            --skip-duplicate | tee push.log
+
+          if grep -qi "already exists" push.log; then
+            # A re-run of the same commit, or master was rewritten and another commit has the same count.
+            echo "::warning::PdfPig $version already exists in GitHub Packages, commit $(git rev-parse HEAD) was not published."
+            echo "PdfPig $version already existed, **not published** for $(git rev-parse HEAD)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Published **PdfPig $version** to GitHub Packages from $(git rev-parse HEAD)." >> "$GITHUB_STEP_SUMMARY"
+          fi
