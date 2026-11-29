@@ -1,0 +1,85 @@
+# Publishes the PdfPig NuGet package to GitHub Packages for every commit on master that passes the build and tests.
+#
+# Version: MAJOR.MINOR.PATCH
+#   MAJOR.MINOR comes from <Version> in tools/UglyToad.PdfPig.Package/UglyToad.PdfPig.Package.csproj.
+#   PATCH is the number of commits reachable from the published commit. It grows with every commit on master,
+#   never repeats, and is far above the patch numbers of the upstream PdfPig packages on nuget.org, so the
+#   same package id on both feeds never has the same version.
+name: Publish to GitHub Packages
+
+on:
+  # After the build and tests pass for a push to master.
+  workflow_run:
+    workflows: ["Build, test and publish draft"]
+    types: [completed]
+    branches: [master]
+  # Manual run, publishes the head of master.
+  workflow_dispatch:
+
+concurrency:
+  group: publish-github-packages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out the tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || 'master' }}
+          fetch-depth: 0 # the patch number counts the commits
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+
+      - name: Compute the version
+        id: version
+        shell: bash
+        run: |
+          project=tools/UglyToad.PdfPig.Package/UglyToad.PdfPig.Package.csproj
+          projectVersion=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$project" | head -n 1)
+          IFS=. read -r major minor _ <<< "${projectVersion%%-*}"
+
+          if ! [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]]; then
+            echo "::error file=$project::Could not read MAJOR.MINOR from <Version>$projectVersion</Version>."
+            exit 1
+          fi
+
+          patch=$(git rev-list --count HEAD)
+          version="$major.$minor.$patch"
+
+          echo "Project version $projectVersion, commit $(git rev-parse HEAD), package version $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # GitHub Packages has no symbol server, the package already contains the PDB files.
+      - name: Pack
+        run: >-
+          dotnet pack tools/UglyToad.PdfPig.Package/UglyToad.PdfPig.Package.csproj
+          -c Release -o package
+          -p:Version=${{ steps.version.outputs.version }}
+          -p:FileVersion=${{ steps.version.outputs.version }}.0
+          -p:RepositoryUrl=${{ github.server_url }}/${{ github.repository }}
+
+      - name: Push to GitHub Packages
+        run: >-
+          dotnet nuget push "package/*.nupkg"
+          --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
+          --api-key "${{ secrets.GITHUB_TOKEN }}"
+          --skip-duplicate
+          --no-symbols
+
+      - name: Summary
+        shell: bash
+        run: |
+          echo "Published **PdfPig ${{ steps.version.outputs.version }}** to GitHub Packages." >> "$GITHUB_STEP_SUMMARY"
