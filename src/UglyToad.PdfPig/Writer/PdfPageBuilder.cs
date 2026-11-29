@@ -601,6 +601,9 @@
         /// <summary>
         /// Adds the JPEG image represented by the input bytes at the specified location.
         /// </summary>
+        /// <exception cref="InvalidOperationException">The bytes are not a well formed JPEG.</exception>
+        /// <exception cref="NotSupportedException">The JPEG cannot be embedded in a PDF with the DCTDecode filter,
+        /// see <see cref="AddJpeg(Stream, PdfRectangle)"/>.</exception>
         public AddedImage AddJpeg(byte[] fileBytes, PdfRectangle placementRectangle)
         {
             using (var stream = new MemoryStream(fileBytes))
@@ -612,10 +615,23 @@
         /// <summary>
         /// Adds the JPEG image represented by the input stream at the specified location.
         /// </summary>
+        /// <remarks>
+        /// The JPEG data is embedded unchanged with the DCTDecode filter, so only JPEGs that PDF readers can decode
+        /// with that filter are accepted: baseline (SOF0), extended sequential (SOF1) and progressive (SOF2)
+        /// Huffman-coded frames with 8 bits per component and 1 (gray), 3 (RGB) or 4 (CMYK) components.
+        /// A CMYK JPEG with an Adobe APP14 marker stores inverted CMYK values and is written with a
+        /// Decode array of [1 0 1 0 1 0 1 0].
+        /// </remarks>
+        /// <exception cref="InvalidOperationException">The stream does not contain a well formed JPEG.</exception>
+        /// <exception cref="NotSupportedException">The JPEG is lossless, hierarchical or arithmetic coded,
+        /// does not have 8 bits per component, does not have 1, 3 or 4 components, or its height is not defined
+        /// in the frame header.</exception>
         public AddedImage AddJpeg(Stream fileStream, PdfRectangle placementRectangle = default)
         {
             var startFrom = fileStream.Position;
             var info = JpegHandler.GetInformation(fileStream);
+
+            ThrowIfJpegCannotBeEmbedded(info);
 
             if (placementRectangle.Equals(default(PdfRectangle)))
             {
@@ -635,17 +651,17 @@
             }
 
             NameToken colorSpace;
-            if (info.NumberOfComponents == 1)
+            switch (info.NumberOfComponents)
             {
-                colorSpace = NameToken.Devicegray;
-            }
-            else if (info.NumberOfComponents == 4)
-            {
-                colorSpace = NameToken.Devicecmyk;
-            }
-            else
-            {
-                colorSpace = NameToken.Devicergb;
+                case 1:
+                    colorSpace = NameToken.Devicegray;
+                    break;
+                case 3:
+                    colorSpace = NameToken.Devicergb;
+                    break;
+                default:
+                    colorSpace = NameToken.Devicecmyk;
+                    break;
             }
 
             var imgDictionary = new Dictionary<NameToken, IToken>
@@ -659,6 +675,19 @@
                 {NameToken.Filter, NameToken.DctDecode},
                 {NameToken.Length, new NumericToken(data.Length)}
             };
+
+            if (info.NumberOfComponents == 4 && info.HasAdobeMarker)
+            {
+                // Adobe applications write CMYK (and YCCK) JPEGs with inverted values, flagged by the APP14 marker.
+                // The DCTDecode filter returns the stored values unchanged, so the inversion is undone here.
+                imgDictionary[NameToken.Decode] = new ArrayToken(
+                [
+                    new NumericToken(1), new NumericToken(0),
+                    new NumericToken(1), new NumericToken(0),
+                    new NumericToken(1), new NumericToken(0),
+                    new NumericToken(1), new NumericToken(0)
+                ]);
+            }
 
             var reference = documentBuilder.AddImage(new DictionaryToken(imgDictionary), data);
             var resources = pageDictionary.GetOrCreateDict(NameToken.Resources);
@@ -679,6 +708,55 @@
             currentStream.Add(Pop.Value);
 
             return new AddedImage(reference.Data, info.Width, info.Height);
+        }
+
+        private static void ThrowIfJpegCannotBeEmbedded(JpegInformation info)
+        {
+            if (info.IsLossless || info.IsHierarchical || info.IsArithmeticCoded)
+            {
+                var kinds = new List<string>(3);
+                if (info.IsLossless)
+                {
+                    kinds.Add("lossless");
+                }
+
+                if (info.IsHierarchical)
+                {
+                    kinds.Add("hierarchical");
+                }
+
+                if (info.IsArithmeticCoded)
+                {
+                    kinds.Add("arithmetic coded");
+                }
+
+                throw new NotSupportedException(
+                    $"The JPEG is {string.Join(", ", kinds)} (its first frame is SOF{info.StartOfFrameNumber}) and cannot be embedded with the DCTDecode filter. " +
+                    "Only baseline (SOF0), extended sequential (SOF1) and progressive (SOF2) Huffman-coded JPEGs are supported.");
+            }
+
+            if (info.BitsPerComponent != 8)
+            {
+                throw new NotSupportedException(
+                    $"The JPEG has {info.BitsPerComponent} bits per component, the DCTDecode filter only supports 8 bits per component.");
+            }
+
+            if (info.NumberOfComponents != 1 && info.NumberOfComponents != 3 && info.NumberOfComponents != 4)
+            {
+                throw new NotSupportedException(
+                    $"The JPEG has {info.NumberOfComponents} components, only JPEGs with 1 (gray), 3 (RGB) or 4 (CMYK) components can be embedded.");
+            }
+
+            if (info.Width == 0)
+            {
+                throw new NotSupportedException("The JPEG frame header has a width of 0, the JPEG is malformed.");
+            }
+
+            if (info.Height == 0)
+            {
+                throw new NotSupportedException(
+                    "The JPEG frame header has a height of 0, images whose height is defined by a DNL marker after the first scan cannot be embedded.");
+            }
         }
 
         /// <summary>
