@@ -211,6 +211,49 @@ namespace UglyToad.PdfPig.Tests.Images
             Assert.Contains("too short", exception.Message);
         }
 
+#if NET
+        [Fact]
+        public void HugeSizeWithLittleDataThrowsBeforeAllocating()
+        {
+            var bytes = TestPngEncoder.Encode(4, 4, 8, TestPngEncoder.Gray, new int[16], interlaced: false);
+
+            // Claim 30000 x 30000 pixels: replace the width and height in the IHDR and fix its CRC.
+            WriteInt(bytes, 16, 30000);
+            WriteInt(bytes, 20, 30000);
+            WriteInt(bytes, 29, (int)TestCrc(bytes, 12, 17));
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var exception = Assert.Throws<InvalidOperationException>(() => Png.Open(bytes));
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.Contains("too short", exception.Message);
+            Assert.True(allocated < 1_000_000, $"Opening the PNG allocated {allocated} bytes.");
+        }
+
+        private static void WriteInt(byte[] buffer, int offset, int value)
+        {
+            buffer[offset] = (byte)(value >> 24);
+            buffer[offset + 1] = (byte)(value >> 16);
+            buffer[offset + 2] = (byte)(value >> 8);
+            buffer[offset + 3] = (byte)value;
+        }
+
+        private static uint TestCrc(byte[] data, int offset, int length)
+        {
+            var crc = 0xFFFFFFFFu;
+            for (var i = offset; i < offset + length; i++)
+            {
+                crc ^= data[i];
+                for (var k = 0; k < 8; k++)
+                {
+                    crc = (crc & 1) != 0 ? 0xEDB88320u ^ (crc >> 1) : crc >> 1;
+                }
+            }
+
+            return crc ^ 0xFFFFFFFFu;
+        }
+#endif
+
         [Fact]
         public void PaletteImageWithoutPaletteThrows()
         {
