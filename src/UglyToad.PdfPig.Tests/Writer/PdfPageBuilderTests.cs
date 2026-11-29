@@ -53,7 +53,7 @@
 
                     Assert.Equal(1170, image1.WidthInSamples);
                     Assert.Equal(2532, image1.HeightInSamples);
-                    Assert.Equal(8, image1.BitsPerComponent);
+                    Assert.Equal(16, image1.BitsPerComponent);
                 }
 
                 // Page 2 - Image 2 
@@ -63,7 +63,7 @@
 
                     Assert.Equal(900, image1.WidthInSamples);
                     Assert.Equal(900, image1.HeightInSamples);
-                    Assert.Equal(8, image1.BitsPerComponent);
+                    Assert.Equal(16, image1.BitsPerComponent);
                 }
 
                 // Page 3 - Image 3 
@@ -73,7 +73,7 @@
 
                     Assert.Equal(900, image1.WidthInSamples);
                     Assert.Equal(900, image1.HeightInSamples);
-                    Assert.Equal(8, image1.BitsPerComponent);
+                    Assert.Equal(16, image1.BitsPerComponent);
                 }
 
                 // Page 4 - Image 4 
@@ -83,7 +83,7 @@
 
                     Assert.Equal(900, image1.WidthInSamples);
                     Assert.Equal(900, image1.HeightInSamples);
-                    Assert.Equal(8, image1.BitsPerComponent);
+                    Assert.Equal(16, image1.BitsPerComponent);
                 }
             }
         }
@@ -133,7 +133,7 @@
 
                     Assert.Equal(200, image1.WidthInSamples);
                     Assert.Equal(200, image1.HeightInSamples);
-                    Assert.Equal(8, image1.BitsPerComponent);
+                    Assert.Equal(16, image1.BitsPerComponent);
                 }
 
                 // Page 2 - Image 2 
@@ -173,7 +173,7 @@
 
                     Assert.Equal(200, image1.WidthInSamples);
                     Assert.Equal(150, image1.HeightInSamples);
-                    Assert.Equal(8, image1.BitsPerComponent);
+                    Assert.Equal(16, image1.BitsPerComponent);
                 }
 
                 // Page 6 - Image 6 
@@ -183,7 +183,7 @@
 
                     Assert.Equal(200, image1.WidthInSamples);
                     Assert.Equal(200, image1.HeightInSamples);
-                    Assert.Equal(8, image1.BitsPerComponent);
+                    Assert.Equal(16, image1.BitsPerComponent);
                 }
 
                 // Page 7 - Image 7 
@@ -193,7 +193,7 @@
 
                     Assert.Equal(200, image1.WidthInSamples);
                     Assert.Equal(150, image1.HeightInSamples);
-                    Assert.Equal(8, image1.BitsPerComponent);
+                    Assert.Equal(16, image1.BitsPerComponent);
                 }
 
                 // Page 8 - Image 8 
@@ -203,7 +203,7 @@
 
                     Assert.Equal(200, image1.WidthInSamples);
                     Assert.Equal(150, image1.HeightInSamples);
-                    Assert.Equal(8, image1.BitsPerComponent);
+                    Assert.Equal(16, image1.BitsPerComponent);
                 }
 
                 // Page 9 - Image 9 
@@ -213,7 +213,7 @@
 
                     Assert.Equal(200, image1.WidthInSamples);
                     Assert.Equal(150, image1.HeightInSamples);
-                    Assert.Equal(8, image1.BitsPerComponent);
+                    Assert.Equal(16, image1.BitsPerComponent);
                 }
             }
 
