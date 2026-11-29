@@ -67,9 +67,9 @@
                             switch (header.Name)
                             {
                                 case "PLTE":
-                                    if (header.Length % 3 != 0)
+                                    if (header.Length % 3 != 0 || header.Length == 0 || header.Length > 256 * 3)
                                     {
-                                        throw new InvalidOperationException($"Palette data must be multiple of 3, got {header.Length}.");
+                                        throw new InvalidOperationException($"Palette data must be a multiple of 3 for 1 to 256 entries, got {header.Length}.");
                                     }
 
                                     // Ignore palette data unless the header.ColorType indicates that the image is paletted.
@@ -130,13 +130,18 @@
                     }
                 }
 
+                if (imageHeader.ColorType.HasFlag(ColorType.PaletteUsed) && palette is null)
+                {
+                    throw new InvalidOperationException($"The PNG image uses a palette but has no PLTE chunk: {imageHeader}");
+                }
+
                 var bytesOut = output.ToArray();
 
                 var (bytesPerPixel, samplesPerPixel) = Decoder.GetBytesAndSamplesPerPixel(imageHeader);
 
                 bytesOut = Decoder.Decode(bytesOut, imageHeader, bytesPerPixel, samplesPerPixel);
 
-                return new Png(imageHeader, new RawPngData(bytesOut, bytesPerPixel, palette, imageHeader), palette?.HasAlphaValues ?? false);
+                return new Png(imageHeader, new RawPngData(bytesOut, bytesPerPixel, samplesPerPixel, palette, imageHeader), palette?.HasAlphaValues ?? false);
             }
         }
 

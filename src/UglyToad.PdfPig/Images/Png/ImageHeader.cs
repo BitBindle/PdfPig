@@ -59,14 +59,14 @@
         /// </summary>
         public ImageHeader(int width, int height, byte bitDepth, ColorType colorType, CompressionMethod compressionMethod, FilterMethod filterMethod, InterlaceMethod interlaceMethod)
         {
-            if (width == 0)
+            if (width <= 0)
             {
-                throw new ArgumentOutOfRangeException(nameof(width), "Invalid width (0) for image.");
+                throw new ArgumentOutOfRangeException(nameof(width), $"Invalid width ({width}) for image.");
             }
 
-            if (height == 0)
+            if (height <= 0)
             {
-                throw new ArgumentOutOfRangeException(nameof(height), "Invalid height (0) for image.");
+                throw new ArgumentOutOfRangeException(nameof(height), $"Invalid height ({height}) for image.");
             }
 
             if (!PermittedBitDepths.TryGetValue(colorType, out var permitted)

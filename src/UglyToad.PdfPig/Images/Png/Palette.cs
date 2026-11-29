@@ -31,7 +31,8 @@
         {
             HasAlphaValues = true;
 
-            for (var i = 0; i < bytes.Length; i++)
+            // A tRNS chunk must not have more entries than the palette, ignore the extra values.
+            for (var i = 0; i < bytes.Length && i * 4 < Data.Length; i++)
             {
                 Data[i * 4 + 3] = bytes[i];
             }
@@ -40,6 +41,11 @@
         public Pixel GetPixel(int index)
         {
             var start = index * 4;
+            if (start >= Data.Length)
+            {
+                throw new InvalidOperationException($"The PNG image uses palette index {index} but the palette has only {Data.Length / 4} entries.");
+            }
+
             return new Pixel(Data[start], Data[start + 1], Data[start + 2], Data[start + 3], false);
         }
     }
