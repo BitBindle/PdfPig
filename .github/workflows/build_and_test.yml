@@ -1,4 +1,4 @@
-name: Build, test and publish draft
+name: Build and test
 
 on:
   push:
