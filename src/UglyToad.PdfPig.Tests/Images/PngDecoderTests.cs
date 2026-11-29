@@ -25,6 +25,17 @@ namespace UglyToad.PdfPig.Tests.Images
             }
         }
 
+        public static IEnumerable<object[]> EightAndSixteenBitColorTypes()
+        {
+            foreach (var colorType in new[] { TestPngEncoder.Gray, TestPngEncoder.Rgb, TestPngEncoder.GrayAlpha, TestPngEncoder.Rgba })
+            {
+                foreach (var bitDepth in new byte[] { 8, 16 })
+                {
+                    yield return [colorType, bitDepth];
+                }
+            }
+        }
+
         private static readonly (int width, int height)[] Sizes =
         [
             (1, 1),
@@ -138,14 +149,9 @@ namespace UglyToad.PdfPig.Tests.Images
         }
 
         [Theory]
-        [MemberData(nameof(AllColorTypesAndBitDepths))]
+        [MemberData(nameof(EightAndSixteenBitColorTypes))]
         public void EightAndSixteenBitImagesMatchTheSource(byte colorType, byte bitDepth)
         {
-            if (bitDepth < 8 || colorType == TestPngEncoder.Palette)
-            {
-                return;
-            }
-
             const int width = 13;
             const int height = 11;
             var spp = TestPngEncoder.SamplesPerPixel(colorType);
@@ -201,7 +207,8 @@ namespace UglyToad.PdfPig.Tests.Images
             // of the full image, so it claims 10 rows but only has the data for 3.
             Array.Copy(full, 16, truncated, 16, 13 + 4);
 
-            Assert.Throws<InvalidOperationException>(() => Png.Open(truncated));
+            var exception = Assert.Throws<InvalidOperationException>(() => Png.Open(truncated));
+            Assert.Contains("too short", exception.Message);
         }
 
         [Fact]
@@ -210,7 +217,33 @@ namespace UglyToad.PdfPig.Tests.Images
             var samples = CreateSamples(4, 4, 1, 8, seed: 9);
             var bytes = TestPngEncoder.Encode(4, 4, 8, TestPngEncoder.Palette, samples, interlaced: false);
 
-            Assert.Throws<InvalidOperationException>(() => Png.Open(bytes));
+            var exception = Assert.Throws<InvalidOperationException>(() => Png.Open(bytes));
+            Assert.Contains("PLTE", exception.Message);
+        }
+
+        [Fact]
+        public void PaletteIndexOutsideThePaletteThrowsAClearException()
+        {
+            var samples = new[] { 0, 1, 1, 0 };
+            var bytes = TestPngEncoder.Encode(2, 2, 1, TestPngEncoder.Palette, samples, interlaced: false, plte: [10, 20, 30]);
+
+            var png = Png.Open(bytes);
+
+            Assert.Equal(new Pixel(10, 20, 30, 255, false), png.GetPixel(0, 0));
+            var exception = Assert.Throws<InvalidOperationException>(() => png.GetPixel(1, 0));
+            Assert.Contains("palette index 1", exception.Message);
+        }
+
+        [Fact]
+        public void TransparencyLongerThanThePaletteIsIgnoredAfterTheLastEntry()
+        {
+            var samples = new[] { 0, 1, 1, 0 };
+            var bytes = TestPngEncoder.Encode(2, 2, 1, TestPngEncoder.Palette, samples, interlaced: false, plte: [10, 20, 30, 40, 50, 60], trns: [7, 8, 9]);
+
+            var png = Png.Open(bytes);
+
+            Assert.Equal(new Pixel(10, 20, 30, 7, false), png.GetPixel(0, 0));
+            Assert.Equal(new Pixel(40, 50, 60, 8, false), png.GetPixel(1, 0));
         }
 
         private static void AssertPixelsMatchSource(Png png, byte colorType, byte bitDepth, int[] samples, byte[] palette, byte[] trns)

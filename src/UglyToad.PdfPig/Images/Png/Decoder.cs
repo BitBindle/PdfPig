@@ -1,4 +1,4 @@
-﻿﻿namespace UglyToad.PdfPig.Images.Png
+﻿namespace UglyToad.PdfPig.Images.Png
 {
     using System;
 
@@ -79,6 +79,13 @@
                     }
                 case InterlaceMethod.Adam7:
                     {
+                        var interlacedLength = GetInterlacedLength(header, samplesPerPixel);
+                        if (decompressedData.Length < interlacedLength)
+                        {
+                            throw new InvalidOperationException(
+                                $"The PNG image data was too short, expected {interlacedLength} bytes but got {decompressedData.Length}: {header}");
+                        }
+
                         var bitsPerPixel = header.BitDepth * samplesPerPixel;
                         var outputStride = bytesPerScanline + 1;
                         var newBytes = new byte[outputLength];
@@ -96,12 +103,6 @@
                             }
 
                             var passBytesPerScanline = BytesPerScanline(header, numberOfPixelsPerScanline, samplesPerPixel);
-
-                            if (decompressedData.Length - i < (long)numberOfScanlines * (passBytesPerScanline + 1))
-                            {
-                                throw new InvalidOperationException(
-                                    $"The PNG image data was too short for the interlace pass {pass + 1}: {header}");
-                            }
 
                             // Each pass is a separate reduced image, its first row has no previous row.
                             var previousRowStart = -1;
@@ -145,6 +146,28 @@
                 default:
                     throw new ArgumentOutOfRangeException($"Invalid interlace method: {header.InterlaceMethod}.");
             }
+        }
+
+        /// <summary>
+        /// The number of bytes of the filtered data of all Adam7 passes, with the filter type byte of each row.
+        /// </summary>
+        private static long GetInterlacedLength(ImageHeader header, byte samplesPerPixel)
+        {
+            var length = 0L;
+            for (var pass = 0; pass < 7; pass++)
+            {
+                var numberOfScanlines = Adam7.GetNumberOfScanlinesInPass(header, pass);
+                var numberOfPixelsPerScanline = Adam7.GetPixelsPerScanlineInPass(header, pass);
+
+                if (numberOfScanlines <= 0 || numberOfPixelsPerScanline <= 0)
+                {
+                    continue;
+                }
+
+                length += (long)numberOfScanlines * (BytesPerScanline(header, numberOfPixelsPerScanline, samplesPerPixel) + 1);
+            }
+
+            return length;
         }
 
         private static byte SamplesPerPixel(ImageHeader header)
