@@ -736,42 +736,21 @@
                 placementRectangle = new PdfRectangle(0, 0, png.Width, png.Height);
             }
 
-            var data = new byte[png.Width * png.Height * 3];
-            int pixelIndex = 0;
+            var isPdfA1 = documentBuilder.ArchiveStandard == PdfAStandard.A1B || documentBuilder.ArchiveStandard == PdfAStandard.A1A;
 
-            for (var rowIndex = 0; rowIndex < png.Height; rowIndex++)
-            {
-                for (var colIndex = 0; colIndex < png.Width; colIndex++)
-                {
-                    var pixel = png.GetPixel(colIndex, rowIndex);
-
-                    data[pixelIndex++] = pixel.R;
-                    data[pixelIndex++] = pixel.G;
-                    data[pixelIndex++] = pixel.B;
-                }
-            }
+            // PDF/A-1 allows no soft masks, and 16 bits per component need PDF 1.5.
+            var imageData = PngImageData.Create(
+                png,
+                includeAlpha: !isPdfA1,
+                allowSixteenBits: !isPdfA1 && documentBuilder.Version >= 1.5);
 
             var widthToken = new NumericToken(png.Width);
             var heightToken = new NumericToken(png.Height);
 
             IndirectReferenceToken? smaskReference = null;
 
-            if (png.HasAlphaChannel && documentBuilder.ArchiveStandard != PdfAStandard.A1B && documentBuilder.ArchiveStandard != PdfAStandard.A1A)
+            if (imageData.SoftMask is { } softMask)
             {
-                var smaskData = new byte[data.Length / 3];
-                for (var rowIndex = 0; rowIndex < png.Height; rowIndex++)
-                {
-                    for (var colIndex = 0; colIndex < png.Width; colIndex++)
-                    {
-                        var pixel = png.GetPixel(colIndex, rowIndex);
-
-                        var index = rowIndex * png.Width + colIndex;
-                        smaskData[index] = pixel.A;
-                    }
-                }
-
-                var compressedSmask = DataCompressor.CompressBytes(smaskData);
-
                 // Create a soft-mask.
                 var smaskDictionary = new Dictionary<NameToken, IToken>
                 {
@@ -780,16 +759,14 @@
                     {NameToken.Width, widthToken},
                     {NameToken.Height, heightToken},
                     {NameToken.ColorSpace, NameToken.Devicegray},
-                    {NameToken.BitsPerComponent, new NumericToken(8)},
+                    {NameToken.BitsPerComponent, new NumericToken(imageData.SoftMaskBitsPerComponent)},
                     {NameToken.Decode, new ArrayToken(new IToken[] { new NumericToken(0), new NumericToken(1) })},
-                    {NameToken.Length, new NumericToken(compressedSmask.Length)},
+                    {NameToken.Length, new NumericToken(softMask.Length)},
                     {NameToken.Filter, NameToken.FlateDecode}
                 };
 
-                smaskReference = documentBuilder.AddImage(new DictionaryToken(smaskDictionary), compressedSmask);
+                smaskReference = documentBuilder.AddImage(new DictionaryToken(smaskDictionary), softMask);
             }
-
-            var compressed = DataCompressor.CompressBytes(data);
 
             var imgDictionary = new Dictionary<NameToken, IToken>
             {
@@ -797,10 +774,10 @@
                 {NameToken.Subtype, NameToken.Image},
                 {NameToken.Width, widthToken},
                 {NameToken.Height, heightToken},
-                {NameToken.BitsPerComponent, new NumericToken(8)},
-                {NameToken.ColorSpace, NameToken.Devicergb},
+                {NameToken.BitsPerComponent, new NumericToken(imageData.BitsPerComponent)},
+                {NameToken.ColorSpace, imageData.ColorSpace},
                 {NameToken.Filter, NameToken.FlateDecode},
-                {NameToken.Length, new NumericToken(compressed.Length)}
+                {NameToken.Length, new NumericToken(imageData.Color.Length)}
             };
 
             if (smaskReference != null)
@@ -808,7 +785,7 @@
                 imgDictionary.Add(NameToken.Smask, smaskReference);
             }
 
-            var reference = documentBuilder.AddImage(new DictionaryToken(imgDictionary), compressed);
+            var reference = documentBuilder.AddImage(new DictionaryToken(imgDictionary), imageData.Color);
 
             var resources = pageDictionary.GetOrCreateDict(NameToken.Resources);
             var xObjects = resources.GetOrCreateDict(NameToken.Xobject);

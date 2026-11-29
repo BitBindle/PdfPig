@@ -31,6 +31,16 @@
         /// </summary>
         public bool HasAlphaChannel => (Header.ColorType & ColorType.AlphaChannelUsed) != 0 || hasTransparencyChunk;
 
+        /// <summary>
+        /// The decoded image data.
+        /// </summary>
+        internal RawPngData Data => data;
+
+        /// <summary>
+        /// The number of bytes of compressed image data (IDAT) in the PNG file.
+        /// </summary>
+        internal long CompressedDataLength { get; init; }
+
         internal Png(ImageHeader header, RawPngData data, bool hasTransparencyChunk)
         {
             Header = header;

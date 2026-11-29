@@ -83,11 +83,16 @@ namespace UglyToad.PdfPig.Writer
         internal IReadOnlyDictionary<Guid, FontStored> Fonts => fonts;
 
         /// <summary>
+        /// The PDF version written in the header of the document.
+        /// </summary>
+        internal double Version => version;
+
+        /// <summary>
         /// Creates a document builder keeping resources in memory.
         /// </summary>
         public PdfDocumentBuilder()
         {
-            context = new PdfStreamWriter(new MemoryStream(), true, recordVersion: x => version = x);
+            context = new PdfStreamWriter(new MemoryStream(), true, recordVersion: x => this.version = x);
             context.InitializePdf(1.7);
         }
 
@@ -97,7 +102,7 @@ namespace UglyToad.PdfPig.Writer
         /// <param name="version">Pdf version to use in header.</param>
         public PdfDocumentBuilder(double version)
         {
-            context = new PdfStreamWriter(new MemoryStream(), true, recordVersion: x => version = x);
+            context = new PdfStreamWriter(new MemoryStream(), true, recordVersion: x => this.version = x);
             context.InitializePdf(version);
         }
 
@@ -114,10 +119,10 @@ namespace UglyToad.PdfPig.Writer
             switch (type)
             {
                 case PdfWriterType.ObjectInMemoryDedup:
-                    context = new PdfDedupStreamWriter(stream, disposeStream, tokenWriter, x => version = x);
+                    context = new PdfDedupStreamWriter(stream, disposeStream, tokenWriter, x => this.version = x);
                     break;
                 default:
-                    context = new PdfStreamWriter(stream, disposeStream, tokenWriter, x => version = x);
+                    context = new PdfStreamWriter(stream, disposeStream, tokenWriter, x => this.version = x);
                     break;
             }
 
@@ -306,6 +311,12 @@ namespace UglyToad.PdfPig.Writer
         }
 
         internal IndirectReferenceToken AddImage(DictionaryToken dictionary, byte[] bytes)
+        {
+            var streamToken = new StreamToken(dictionary, bytes);
+            return context.WriteToken(streamToken);
+        }
+
+        internal IndirectReferenceToken AddImage(DictionaryToken dictionary, Memory<byte> bytes)
         {
             var streamToken = new StreamToken(dictionary, bytes);
             return context.WriteToken(streamToken);

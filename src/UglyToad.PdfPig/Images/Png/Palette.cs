@@ -38,6 +38,32 @@
             }
         }
 
+        /// <summary>
+        /// The number of entries in the palette.
+        /// </summary>
+        public int Count => Data.Length / 4;
+
+        /// <summary>
+        /// The alpha value of the entry, 255 for an entry without a tRNS value.
+        /// </summary>
+        public byte GetAlpha(int index) => index < Count ? Data[index * 4 + 3] : (byte)255;
+
+        /// <summary>
+        /// The red, green and blue values of each entry.
+        /// </summary>
+        public byte[] GetRgbValues()
+        {
+            var result = new byte[Count * 3];
+            for (var i = 0; i < Count; i++)
+            {
+                result[i * 3] = Data[i * 4];
+                result[i * 3 + 1] = Data[i * 4 + 1];
+                result[i * 3 + 2] = Data[i * 4 + 2];
+            }
+
+            return result;
+        }
+
         public Pixel GetPixel(int index)
         {
             var start = index * 4;

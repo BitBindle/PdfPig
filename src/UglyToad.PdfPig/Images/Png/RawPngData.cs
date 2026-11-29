@@ -35,6 +35,21 @@
             rowStride = Decoder.BytesPerScanline(imageHeader, imageHeader.Width, samplesPerPixel) + 1;
         }
 
+        /// <summary>
+        /// The decoded rows: each row is a filter type byte (always 0) followed by <see cref="RowStride"/> - 1 bytes of packed samples.
+        /// </summary>
+        public byte[] Bytes => data;
+
+        /// <summary>
+        /// The number of bytes in each row, including the filter type byte.
+        /// </summary>
+        public int RowStride => rowStride;
+
+        /// <summary>
+        /// The palette of the image, if it uses one.
+        /// </summary>
+        public Palette? Palette => palette;
+
         public Pixel GetPixel(int x, int y)
         {
             var rowStart = (y * rowStride) + 1;
@@ -112,7 +127,7 @@
         /// <summary>
         /// Reads the sample of a pixel with a single sample of <see cref="bitDepth"/> bits (1, 2, 4 or 8).
         /// </summary>
-        private int GetPackedSample(int rowStart, int x)
+        internal int GetPackedSample(int rowStart, int x)
         {
             if (bitDepth == 8)
             {

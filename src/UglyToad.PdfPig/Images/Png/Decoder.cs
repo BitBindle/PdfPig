@@ -31,6 +31,19 @@
         }
 
         /// <summary>
+        /// The number of bytes of the decompressed (still filtered) image data, with the filter type byte of each row.
+        /// </summary>
+        public static long GetDecompressedLength(ImageHeader header, byte samplesPerPixel)
+        {
+            if (header.InterlaceMethod == InterlaceMethod.Adam7)
+            {
+                return GetInterlacedLength(header, samplesPerPixel);
+            }
+
+            return (long)header.Height * (BytesPerScanline(header, header.Width, samplesPerPixel) + 1);
+        }
+
+        /// <summary>
         /// Reverses the filtering (and, for Adam7, the interlacing) of the decompressed image data.
         /// <para>
         /// The result always has the layout of a non-interlaced PNG image: <see cref="ImageHeader.Height"/> rows,
