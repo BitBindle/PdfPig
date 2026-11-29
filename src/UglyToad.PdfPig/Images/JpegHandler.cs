@@ -8,6 +8,23 @@
         private const byte MarkerStart = 255;
         private const byte StartOfImage = 216;
 
+        /// <summary>
+        /// Length of the fixed part of a start of frame segment after the length field:
+        /// precision (1), height (2), width (2) and number of components (1).
+        /// </summary>
+        private const int StartOfFrameHeaderLength = 6;
+
+        /// <summary>
+        /// Length of the Adobe APP14 segment after the length field:
+        /// "Adobe" (5), version (2), flags0 (2), flags1 (2) and transform (1).
+        /// </summary>
+        private const int AdobeSegmentLength = 12;
+
+        /// <summary>
+        /// Reads the frame header and the Adobe APP14 marker (if any) of the JPEG in the stream.
+        /// Reading stops at the first start of scan marker. The stream is left positioned somewhere inside the image.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The stream does not contain a well formed JPEG header.</exception>
         public static JpegInformation GetInformation(Stream stream)
         {
             if (stream is null)
@@ -20,123 +37,209 @@
                 throw new InvalidOperationException("The input stream did not start with the expected JPEG header [ 255 216 ]");
             }
 
-            var marker = JpegMarker.StartOfImage;
-
             var shortBuffer = new byte[2];
 
-            while (marker != JpegMarker.EndOfImage)
+            var hasFrame = false;
+            var frameMarker = default(JpegMarker);
+            var bitsPerComponent = 0;
+            var height = 0;
+            var width = 0;
+            var numberOfComponents = 0;
+
+            var hasAdobeMarker = false;
+            byte? adobeColorTransform = null;
+
+            // A hierarchical image starts with a DHP segment and its first frame can use SOF1 or SOF2,
+            // so the marker of the first frame alone does not show that the image is hierarchical.
+            var hasHierarchicalMarker = false;
+
+            var marker = (JpegMarker)ReadSegmentMarker(stream);
+
+            // The frame header and the APPn segments precede the first scan, nothing after it is needed.
+            while (marker != JpegMarker.EndOfImage && marker != JpegMarker.StartOfScan)
             {
-                switch (marker)
+                if (HasNoLength(marker))
                 {
-                    case JpegMarker.StartOfImage:
-                    case JpegMarker.Restart0:
-                    case JpegMarker.Restart1:
-                    case JpegMarker.Restart2:
-                    case JpegMarker.Restart3:
-                    case JpegMarker.Restart4:
-                    case JpegMarker.Restart5:
-                    case JpegMarker.Restart6:
-                    case JpegMarker.Restart7:
-
-                        // No length markers
-                        break;
-                    case JpegMarker.StartOfBaselineDctFrame:
-                    case JpegMarker.StartOfProgressiveDctFrame:
-                        {
-                            // ReSharper disable once UnusedVariable
-                            var length = ReadShort(stream, shortBuffer);
-                            var bpp = stream.ReadByte();
-                            var height = ReadShort(stream, shortBuffer);
-                            var width = ReadShort(stream, shortBuffer);
-                            var numberOfComponents = stream.ReadByte();
-
-                            return new JpegInformation(width, height, bpp, numberOfComponents);
-                        }
-                    case JpegMarker.ApplicationSpecific0:
-                    case JpegMarker.ApplicationSpecific1:
-                    case JpegMarker.ApplicationSpecific2:
-                    case JpegMarker.ApplicationSpecific3:
-                    case JpegMarker.ApplicationSpecific4:
-                    case JpegMarker.ApplicationSpecific5:
-                    case JpegMarker.ApplicationSpecific6:
-                    case JpegMarker.ApplicationSpecific7:
-                    case JpegMarker.ApplicationSpecific8:
-                    case JpegMarker.ApplicationSpecific9:
-                    case JpegMarker.ApplicationSpecific10:
-                    case JpegMarker.ApplicationSpecific11:
-                    case JpegMarker.ApplicationSpecific12:
-                    case JpegMarker.ApplicationSpecific13:
-                    case JpegMarker.ApplicationSpecific14:
-                    case JpegMarker.ApplicationSpecific15:
-                    default:
-                        {
-                            var length = ReadShort(stream, shortBuffer);
-                            stream.Seek(length - 2, SeekOrigin.Current);
-                            break;
-                        }
+                    marker = (JpegMarker)ReadSegmentMarker(stream);
+                    continue;
                 }
 
-                marker = (JpegMarker)ReadSegmentMarker(stream, true);
+                var length = ReadShort(stream, shortBuffer);
+
+                if (length < 2)
+                {
+                    throw new InvalidOperationException($"The JPEG segment with marker 0x{(byte)marker:X2} has an invalid length of {length}.");
+                }
+
+                var remaining = length - 2;
+
+                if (marker == JpegMarker.DefineHierarchicalProgression || marker == JpegMarker.ExpandReferenceComponents)
+                {
+                    hasHierarchicalMarker = true;
+                }
+
+                if (IsStartOfFrame(marker) && !hasFrame)
+                {
+                    if (remaining < StartOfFrameHeaderLength)
+                    {
+                        throw new InvalidOperationException($"The JPEG start of frame segment has an invalid length of {length}.");
+                    }
+
+                    bitsPerComponent = ReadByte(stream);
+                    height = ReadShort(stream, shortBuffer);
+                    width = ReadShort(stream, shortBuffer);
+                    numberOfComponents = ReadByte(stream);
+                    remaining -= StartOfFrameHeaderLength;
+
+                    // Each component has an identifier, sampling factors and a quantization table selector.
+                    if (remaining < numberOfComponents * 3)
+                    {
+                        throw new InvalidOperationException(
+                            $"The JPEG start of frame segment has a length of {length} which is too short for {numberOfComponents} components.");
+                    }
+
+                    frameMarker = marker;
+                    hasFrame = true;
+                }
+                else if (marker == JpegMarker.ApplicationSpecific14 && !hasAdobeMarker && remaining >= AdobeSegmentLength)
+                {
+                    var adobe = new byte[AdobeSegmentLength];
+                    ReadFully(stream, adobe, AdobeSegmentLength);
+                    remaining -= AdobeSegmentLength;
+
+                    if (adobe[0] == 'A' && adobe[1] == 'd' && adobe[2] == 'o' && adobe[3] == 'b' && adobe[4] == 'e')
+                    {
+                        hasAdobeMarker = true;
+                        adobeColorTransform = adobe[11];
+                    }
+                }
+
+                Skip(stream, remaining);
+
+                marker = (JpegMarker)ReadSegmentMarker(stream);
             }
 
-            throw new InvalidOperationException("File was a valid JPEG but the width and height could not be determined.");
+            if (!hasFrame)
+            {
+                throw new InvalidOperationException("File was a valid JPEG but the width and height could not be determined.");
+            }
+
+            return new JpegInformation(width, height, bitsPerComponent, numberOfComponents, frameMarker, hasAdobeMarker, adobeColorTransform, hasHierarchicalMarker);
+        }
+
+        /// <summary>
+        /// Whether the marker is one of the start of frame markers SOF0 to SOF15.
+        /// 0xC4 (DHT), 0xC8 (JPG) and 0xCC (DAC) are in the same range but are not start of frame markers.
+        /// </summary>
+        private static bool IsStartOfFrame(JpegMarker marker)
+        {
+            var value = (byte)marker;
+
+            return value >= 0xC0 && value <= 0xCF
+                   && marker != JpegMarker.DefineHuffmanTable
+                   && marker != JpegMarker.JpegExtension
+                   && marker != JpegMarker.DefineArithmeticCodingConditioning;
+        }
+
+        private static bool HasNoLength(JpegMarker marker)
+        {
+            return marker == JpegMarker.StartOfImage
+                   || marker == JpegMarker.Temporary
+                   || (marker >= JpegMarker.Restart0 && marker <= JpegMarker.Restart7);
         }
 
         private static bool HasRecognizedHeader(Stream stream)
         {
-            var bytes = new byte[2];
-
-            var read = stream.Read(bytes, 0, 2);
-
-            if (read != 2)
-            {
-                return false;
-            }
-
-            return bytes[0] == MarkerStart
-                   && bytes[1] == StartOfImage;
+            return stream.ReadByte() == MarkerStart
+                   && stream.ReadByte() == StartOfImage;
         }
 
-        private static byte ReadSegmentMarker(Stream stream, bool skipData = false)
+        /// <summary>
+        /// Reads the next marker, skipping any fill bytes (0xFF) and any bytes before the marker.
+        /// </summary>
+        private static byte ReadSegmentMarker(Stream stream)
         {
-            byte? previous = null;
+            var previousWasMarkerStart = false;
             int currentValue;
             while ((currentValue = stream.ReadByte()) != -1)
             {
                 var b = (byte)currentValue;
 
-                if (!skipData)
-                {
-                    if (!previous.HasValue && b != MarkerStart)
-                    {
-                        throw new InvalidOperationException();
-                    }
-
-                    if (b != MarkerStart)
-                    {
-                        return b;
-                    }
-                }
-
-                if (previous.HasValue && previous.Value == MarkerStart && b != MarkerStart)
+                // 0xFF 0x00 is a stuffed data byte, not a marker.
+                if (previousWasMarkerStart && b != MarkerStart && b != 0)
                 {
                     return b;
                 }
 
-                previous = b;
+                previousWasMarkerStart = b == MarkerStart;
             }
 
-            throw new InvalidOperationException();
+            throw new InvalidOperationException("The JPEG stream ended unexpectedly while looking for the next marker.");
+        }
+
+        private static void Skip(Stream stream, int count)
+        {
+            if (count <= 0)
+            {
+                return;
+            }
+
+            if (stream.CanSeek)
+            {
+                if (stream.Length - stream.Position < count)
+                {
+                    throw new InvalidOperationException("The JPEG stream ended in the middle of a marker segment.");
+                }
+
+                stream.Seek(count, SeekOrigin.Current);
+                return;
+            }
+
+            var buffer = new byte[Math.Min(count, 4096)];
+            while (count > 0)
+            {
+                var read = stream.Read(buffer, 0, Math.Min(count, buffer.Length));
+
+                if (read <= 0)
+                {
+                    throw new InvalidOperationException("The JPEG stream ended in the middle of a marker segment.");
+                }
+
+                count -= read;
+            }
+        }
+
+        private static void ReadFully(Stream stream, byte[] buffer, int count)
+        {
+            var offset = 0;
+            while (offset < count)
+            {
+                var read = stream.Read(buffer, offset, count - offset);
+
+                if (read <= 0)
+                {
+                    throw new InvalidOperationException("The JPEG stream ended in the middle of a marker segment.");
+                }
+
+                offset += read;
+            }
+        }
+
+        private static byte ReadByte(Stream stream)
+        {
+            var value = stream.ReadByte();
+
+            if (value == -1)
+            {
+                throw new InvalidOperationException("The JPEG stream ended in the middle of a marker segment.");
+            }
+
+            return (byte)value;
         }
 
         private static ushort ReadShort(Stream stream, byte[] buffer)
         {
-            var read = stream.Read(buffer, 0, 2);
-
-            if (read != 2)
-            {
-                throw new InvalidOperationException("Failed to read a short where expected in the JPEG stream.");
-            }
+            ReadFully(stream, buffer, 2);
 
             return (ushort)((buffer[0] << 8) + buffer[1]);
         }

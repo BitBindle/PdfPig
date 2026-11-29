@@ -3,17 +3,73 @@
     internal enum JpegMarker : byte
     {
         /// <summary>
+        /// For temporary private use in arithmetic coding (TEM), has no length.
+        /// </summary>
+        Temporary = 0x01,
+        /// <summary>
         /// Indicates that this is a baseline DCT-based JPEG, and specifies the width, height, number of components, and component subsampling.
         /// </summary>
         StartOfBaselineDctFrame = 0xC0,
+        /// <summary>
+        /// Start of frame for an extended sequential DCT-based JPEG using Huffman coding (SOF1).
+        /// </summary>
+        StartOfExtendedSequentialDctFrame = 0xC1,
         /// <summary>
         /// Indicates that this is a progressive DCT-based JPEG, and specifies the width, height, number of components, and component subsampling.
         /// </summary>
         StartOfProgressiveDctFrame = 0xC2,
         /// <summary>
+        /// Start of frame for a lossless (sequential) JPEG using Huffman coding (SOF3).
+        /// </summary>
+        StartOfLosslessFrame = 0xC3,
+        /// <summary>
         /// Specifies one or more Huffman tables.
         /// </summary>
         DefineHuffmanTable = 0xC4,
+        /// <summary>
+        /// Start of frame for a differential sequential DCT-based JPEG using Huffman coding (SOF5, hierarchical).
+        /// </summary>
+        StartOfDifferentialSequentialDctFrame = 0xC5,
+        /// <summary>
+        /// Start of frame for a differential progressive DCT-based JPEG using Huffman coding (SOF6, hierarchical).
+        /// </summary>
+        StartOfDifferentialProgressiveDctFrame = 0xC6,
+        /// <summary>
+        /// Start of frame for a differential lossless JPEG using Huffman coding (SOF7, hierarchical).
+        /// </summary>
+        StartOfDifferentialLosslessFrame = 0xC7,
+        /// <summary>
+        /// Reserved for JPEG extensions (JPG), not a start of frame marker.
+        /// </summary>
+        JpegExtension = 0xC8,
+        /// <summary>
+        /// Start of frame for an extended sequential DCT-based JPEG using arithmetic coding (SOF9).
+        /// </summary>
+        StartOfExtendedSequentialArithmeticFrame = 0xC9,
+        /// <summary>
+        /// Start of frame for a progressive DCT-based JPEG using arithmetic coding (SOF10).
+        /// </summary>
+        StartOfProgressiveArithmeticFrame = 0xCA,
+        /// <summary>
+        /// Start of frame for a lossless (sequential) JPEG using arithmetic coding (SOF11).
+        /// </summary>
+        StartOfLosslessArithmeticFrame = 0xCB,
+        /// <summary>
+        /// Defines arithmetic coding conditioning (DAC), not a start of frame marker.
+        /// </summary>
+        DefineArithmeticCodingConditioning = 0xCC,
+        /// <summary>
+        /// Start of frame for a differential sequential DCT-based JPEG using arithmetic coding (SOF13, hierarchical).
+        /// </summary>
+        StartOfDifferentialSequentialArithmeticFrame = 0xCD,
+        /// <summary>
+        /// Start of frame for a differential progressive DCT-based JPEG using arithmetic coding (SOF14, hierarchical).
+        /// </summary>
+        StartOfDifferentialProgressiveArithmeticFrame = 0xCE,
+        /// <summary>
+        /// Start of frame for a differential lossless JPEG using arithmetic coding (SOF15, hierarchical).
+        /// </summary>
+        StartOfDifferentialLosslessArithmeticFrame = 0xCF,
         /// <summary>
         /// Begins a top-to-bottom scan of the image. In baseline images, there is generally a single scan.
         /// Progressive images usually contain multiple scans. 
@@ -28,6 +84,14 @@
         /// This marker is followed by two bytes indicating the fixed size so it can be treated like any other variable size segment.
         /// </summary>
         DefineRestartInterval = 0xDD,
+        /// <summary>
+        /// Define hierarchical progression (DHP), only present in hierarchical images, before the first frame.
+        /// </summary>
+        DefineHierarchicalProgression = 0xDE,
+        /// <summary>
+        /// Expand reference components (EXP), only present in hierarchical images.
+        /// </summary>
+        ExpandReferenceComponents = 0xDF,
         /// <summary>
         /// Inserted every r macroblocks.
         /// </summary>
