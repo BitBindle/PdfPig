@@ -7,6 +7,10 @@
 #   (as long as master is never force-pushed), and is far above the patch numbers of the upstream PdfPig packages
 #   on nuget.org, so the same package id on both feeds never has the same version.
 #
+# Tag and release: after a successful push, the published commit gets the annotated tag v<version> (for example v0.1.2014)
+# and a GitHub release for that tag, with release notes generated from the pull requests since the previous v* tag and the
+# .nupkg attached. A tag which already exists on another commit stops the run before anything is published.
+#
 # Consumers: the feed is https://nuget.pkg.github.com/<owner>/index.json and needs a token with read:packages.
 # The package id is PdfPig, as upstream, so map it to this feed with packageSourceMapping in nuget.config:
 #   <packageSourceMapping>
@@ -23,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: read # to check that the build passed
-      contents: read
+      contents: write # to create the release tag and the GitHub release
       packages: write
     steps:
       # Always master, whichever branch the run was started from, so the patch number keeps growing.
@@ -71,6 +75,28 @@ jobs:
 
           echo "Project version $projectVersion, commit $(git rev-parse HEAD), package version $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+      # Before publishing, so a version whose tag points to another commit is never published.
+      # The checkout has every tag (fetch-depth: 0).
+      - name: Check the release tag
+        id: tag
+        shell: bash
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          head=$(git rev-parse HEAD)
+          if tagged=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}"); then
+            if [ "$tagged" != "$head" ]; then
+              echo "::error::The tag $TAG already exists on $tagged, not on $head. Not publishing."
+              exit 1
+            fi
+
+            echo "The tag $TAG already exists on $head."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
 
       # GitHub Packages has no symbol server, the package already contains the PDB files.
       # The repository URL must be this repository, so GitHub links the package to it and lets this workflow push.
@@ -84,6 +110,7 @@ jobs:
           -p:PackageProjectUrl=${{ github.server_url }}/${{ github.repository }}
 
       - name: Push to GitHub Packages
+        id: push
         shell: bash
         run: |
           version='${{ steps.version.outputs.version }}'
@@ -97,6 +124,62 @@ jobs:
             # A re-run of the same commit, or master was rewritten and another commit has the same count.
             echo "::warning::PdfPig $version already exists in GitHub Packages, commit $(git rev-parse HEAD) was not published."
             echo "PdfPig $version already existed, **not published** for $(git rev-parse HEAD)." >> "$GITHUB_STEP_SUMMARY"
+            echo "published=false" >> "$GITHUB_OUTPUT"
           else
             echo "Published **PdfPig $version** to GitHub Packages from $(git rev-parse HEAD)." >> "$GITHUB_STEP_SUMMARY"
+            echo "published=true" >> "$GITHUB_OUTPUT"
           fi
+
+      # Only for a version this run published: "already exists" can also mean that another commit has the same count.
+      # The checkout keeps no credentials, so the tag is created with the API: a tag object, then the ref to it.
+      - name: Tag the published commit
+        if: steps.push.outputs.published == 'true' && steps.tag.outputs.exists != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          head=$(git rev-parse HEAD)
+          tagObject=$(gh api "repos/$REPOSITORY/git/tags" \
+            -f tag="$TAG" \
+            -f message="PdfPig $VERSION" \
+            -f object="$head" \
+            -f type=commit \
+            -f "tagger[name]=github-actions[bot]" \
+            -f "tagger[email]=41898282+github-actions[bot]@users.noreply.github.com" \
+            --jq '.sha')
+          gh api "repos/$REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$tagObject" --silent
+
+          echo "Tagged $head as **$TAG**." >> "$GITHUB_STEP_SUMMARY"
+
+      # Also when the tag already existed on this commit, so a re-run creates a release which an earlier run did not.
+      # The notes list the pull requests since the previous v* tag, whether or not that tag has a release.
+      - name: Create the GitHub release
+        if: steps.push.outputs.published == 'true' || steps.tag.outputs.exists == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if gh release view "$TAG" --repo "$REPOSITORY" > /dev/null 2>&1; then
+            echo "The release $TAG already exists." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          notesStart=()
+          if previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2> /dev/null); then
+            notesStart=(--notes-start-tag "$previous")
+          fi
+
+          gh release create "$TAG" package/*.nupkg \
+            --repo "$REPOSITORY" \
+            --title "PdfPig $VERSION" \
+            --verify-tag \
+            --generate-notes \
+            "${notesStart[@]}"
+
+          echo "Created the release [$TAG](${{ github.server_url }}/$REPOSITORY/releases/tag/$TAG)." >> "$GITHUB_STEP_SUMMARY"
