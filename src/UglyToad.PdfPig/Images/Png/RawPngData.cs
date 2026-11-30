@@ -13,6 +13,7 @@
         private readonly ColorType colorType;
         private readonly int bitDepth;
         private readonly int rowStride;
+        private readonly ushort[]? transparentColor;
 
         /// <summary>
         /// Create a new <see cref="RawPngData"/>.
@@ -22,11 +23,13 @@
         /// <param name="samplesPerPixel">The number of samples in each pixel.</param>
         /// <param name="palette">The palette for the image.</param>
         /// <param name="imageHeader">The image header.</param>
-        public RawPngData(byte[] data, int bytesPerPixel, byte samplesPerPixel, Palette? palette, ImageHeader imageHeader)
+        /// <param name="transparentColor">The key color of a tRNS chunk for a grayscale or RGB image, if any.</param>
+        public RawPngData(byte[] data, int bytesPerPixel, byte samplesPerPixel, Palette? palette, ImageHeader imageHeader, ushort[]? transparentColor = null)
         {
             this.data = data ?? throw new ArgumentNullException(nameof(data));
             this.bytesPerPixel = bytesPerPixel;
             this.palette = palette;
+            this.transparentColor = transparentColor;
 
             colorType = imageHeader.ColorType;
             bitDepth = imageHeader.BitDepth;
@@ -50,7 +53,52 @@
         /// </summary>
         public Palette? Palette => palette;
 
+        /// <summary>
+        /// The key color of a tRNS chunk of a grayscale (1 sample) or RGB (3 samples) image, at the bit depth of the image.
+        /// Pixels of exactly this color are fully transparent. <see langword="null"/> when the image has no such chunk.
+        /// </summary>
+        public ushort[]? TransparentColor => transparentColor;
+
         public Pixel GetPixel(int x, int y)
+        {
+            var pixel = GetOpaquePixel(x, y);
+
+            if (transparentColor != null && IsTransparentColor(x, y))
+            {
+                return new Pixel(pixel.R, pixel.G, pixel.B, 0, pixel.IsGrayscale);
+            }
+
+            return pixel;
+        }
+
+        /// <summary>
+        /// Whether the samples of the pixel equal the key color of the tRNS chunk, compared at the bit depth of the image.
+        /// </summary>
+        private bool IsTransparentColor(int x, int y)
+        {
+            var rowStart = (y * rowStride) + 1;
+
+            if (bitDepth < 8)
+            {
+                return GetPackedSample(rowStart, x) == transparentColor![0];
+            }
+
+            var sampleBytes = bitDepth / 8;
+            var start = rowStart + (bytesPerPixel * x);
+            for (var s = 0; s < transparentColor!.Length; s++)
+            {
+                var index = start + (s * sampleBytes);
+                var value = sampleBytes == 2 ? (data[index] << 8) | data[index + 1] : data[index];
+                if (value != transparentColor[s])
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private Pixel GetOpaquePixel(int x, int y)
         {
             var rowStart = (y * rowStride) + 1;
 

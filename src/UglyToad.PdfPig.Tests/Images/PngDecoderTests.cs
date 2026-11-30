@@ -289,6 +289,34 @@ namespace UglyToad.PdfPig.Tests.Images
             Assert.Equal(new Pixel(40, 50, 60, 8, false), png.GetPixel(1, 0));
         }
 
+        [Theory]
+        [InlineData(TestPngEncoder.Gray, 2)]
+        [InlineData(TestPngEncoder.Gray, 8)]
+        [InlineData(TestPngEncoder.Gray, 16)]
+        [InlineData(TestPngEncoder.Rgb, 8)]
+        [InlineData(TestPngEncoder.Rgb, 16)]
+        public void KeyColorOfTransparencyChunkIsFullyTransparent(byte colorType, byte bitDepth)
+        {
+            var spp = TestPngEncoder.SamplesPerPixel(colorType);
+            var max = (1 << bitDepth) - 1;
+
+            // The second pixel differs from the key only in its last sample.
+            var key = new[] { 1, max, 0 }.Take(spp).ToArray();
+            var other = key.ToArray();
+            other[spp - 1] = 2;
+            var samples = key.Concat(other).Concat(key).Concat(other).ToArray();
+
+            var trns = key.SelectMany(k => new[] { (byte)(k >> 8), (byte)k }).ToArray();
+            var png = Png.Open(TestPngEncoder.Encode(2, 2, bitDepth, colorType, samples, interlaced: false, trns: trns));
+
+            Assert.True(png.HasAlphaChannel);
+            Assert.Equal(key.Select(k => (ushort)k), png.Data.TransparentColor);
+            Assert.Equal(0, png.GetPixel(0, 0).A);
+            Assert.Equal(255, png.GetPixel(1, 0).A);
+            Assert.Equal(0, png.GetPixel(0, 1).A);
+            Assert.Equal(255, png.GetPixel(1, 1).A);
+        }
+
         private static void AssertPixelsMatchSource(Png png, byte colorType, byte bitDepth, int[] samples, byte[] palette, byte[] trns)
         {
             for (var y = 0; y < png.Height; y++)
