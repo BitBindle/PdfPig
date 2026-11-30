@@ -36,8 +36,10 @@ namespace UglyToad.PdfPig.Tests.Images
             using var stream = seekable ? new MemoryStream(bytes) : (Stream)new NonSeekableStream(bytes);
             var settings = new PngOpenerSettings { ChunkVisitor = withChunkVisitor ? new NoChunkVisitor() : null };
 
+            // The message shows which check refused the chunk: a seekable stream before reading, otherwise the short read.
             var exception = Assert.Throws<InvalidOperationException>(() => PngOpener.Open(stream, settings));
-            Assert.Contains(chunk, exception.Message);
+            Assert.Contains(seekable ? $"The {chunk} chunk at " : $"bytes for the {chunk} chunk, only found", exception.Message);
+            Assert.Contains(seekable ? "but the stream has only" : "only found", exception.Message);
         }
 
         [Theory]
@@ -53,7 +55,8 @@ namespace UglyToad.PdfPig.Tests.Images
             var page = builder.AddPage(PageSize.A4);
             using var stream = seekable ? new MemoryStream(bytes) : (Stream)new NonSeekableStream(bytes);
 
-            Assert.Throws<InvalidOperationException>(() => page.AddPng(stream, new PdfRectangle(0, 0, 10, 10)));
+            var exception = Assert.Throws<InvalidOperationException>(() => page.AddPng(stream, new PdfRectangle(0, 0, 10, 10)));
+            Assert.Contains(seekable ? "but the stream has only" : $"bytes for the {chunk} chunk, only found", exception.Message);
         }
 
         [Theory]
@@ -69,8 +72,10 @@ namespace UglyToad.PdfPig.Tests.Images
 
             using var stream = seekable ? new MemoryStream(bytes) : (Stream)new NonSeekableStream(bytes);
 
+            // A seekable stream is refused before reading, because the CRC does not fit. A stream which cannot seek gives the
+            // data, then too few bytes for the CRC.
             var exception = Assert.Throws<InvalidOperationException>(() => PngOpener.Open(stream, new PngOpenerSettings()));
-            Assert.Contains("IDAT", exception.Message);
+            Assert.Contains(seekable ? "The IDAT chunk at " : "Did not read 4 bytes for the CRC of the IDAT chunk", exception.Message);
         }
 
         [Fact]

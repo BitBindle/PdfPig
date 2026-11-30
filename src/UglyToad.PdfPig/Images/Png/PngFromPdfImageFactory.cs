@@ -104,7 +104,10 @@
                 var isRgb = !isCmyk && numberOfComponents == 3;
 
                 bool hasMask = TryGenerateSoftMask(image, out var softMask);
-                bool reverseMask = hasMask && image.MaskImage!.NeedsReverseDecode();
+
+                // A soft mask gives the alpha. An explicit mask (an image mask) has the opposite meaning: with the
+                // default Decode [0 1] a sample of 1 masks the pixel out, and the stencil conversion makes it 255.
+                bool reverseMask = hasMask && image.MaskImage!.IsImageMask != image.MaskImage.NeedsReverseDecode();
 
                 var width = image.WidthInSamples;
                 var height = image.HeightInSamples;

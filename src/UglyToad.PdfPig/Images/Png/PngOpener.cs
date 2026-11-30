@@ -47,6 +47,8 @@
             var imageHeader = ReadImageHeader(stream, crc);
 
             var hasEncounteredImageEnd = false;
+            var hasEncounteredImageData = false;
+            var hasTransparency = false;
 
             Palette? palette = null;
             ushort[]? transparentColor = null;
@@ -92,8 +94,13 @@
                         if (header.Length + 4L > remaining)
                         {
                             throw new InvalidOperationException(
-                                $"The {header} chunk needs {header.Length + 4L} bytes for its data and CRC, but the stream has only {Math.Max(remaining, 0)} bytes left.");
+                                $"The {header.Name} chunk at {header.Position} needs {header.Length + 4L} bytes for its data and CRC, but the stream has only {Math.Max(remaining, 0)} bytes left.");
                         }
+                    }
+
+                    if (header.Name == "IDAT")
+                    {
+                        hasEncounteredImageData = true;
                     }
 
                     if (header.Name == "IDAT" && settings?.ChunkVisitor is null)
@@ -137,14 +144,22 @@
                         switch (header.Name)
                         {
                             case "tRNS":
+                                // As libpng does, ignore a tRNS chunk after the image data or after a tRNS chunk that was used.
+                                if (hasEncounteredImageData || hasTransparency)
+                                {
+                                    break;
+                                }
+
                                 // Add transparency to palette, if the PLTE chunk has been read.
                                 if (palette != null)
                                 {
                                     palette.SetAlphaValues(bytes);
+                                    hasTransparency = true;
                                 }
                                 else
                                 {
                                     transparentColor = ReadTransparentColor(imageHeader, bytes);
+                                    hasTransparency = transparentColor != null;
                                 }
                                 break;
                         }
@@ -208,8 +223,8 @@
 
         /// <summary>
         /// Reads the key color of a tRNS chunk for a grayscale (one 2-byte sample) or RGB image (three 2-byte samples).
-        /// As libpng does, ignores a chunk with the wrong length or for a color type with an alpha channel. Also ignores a key
-        /// with a sample above the maximum for the bit depth, since no pixel can have that color.
+        /// As libpng does, ignores a chunk with the wrong length or for a color type with an alpha channel, and masks a sample
+        /// above the maximum for the bit depth to the bits of that depth.
         /// </summary>
         private static ushort[]? ReadTransparentColor(ImageHeader imageHeader, byte[] bytes)
         {
@@ -236,12 +251,7 @@
             for (var i = 0; i < samples; i++)
             {
                 var value = BinaryPrimitives.ReadUInt16BigEndian(bytes.AsSpan(i * 2, 2));
-                if (value > maximum)
-                {
-                    return null;
-                }
-
-                result[i] = value;
+                result[i] = (ushort)(value & maximum);
             }
 
             return result;
@@ -269,7 +279,7 @@
                 position += read;
                 if (read != count)
                 {
-                    throw new InvalidOperationException($"Did not read {header.Length} bytes for the {header} chunk, only found: {position - start}.");
+                    throw new InvalidOperationException($"Did not read {header.Length} bytes for the {header.Name} chunk, only found: {position - start}.");
                 }
             }
 
@@ -298,7 +308,7 @@
                 total += read;
                 if (total < buffer.Length)
                 {
-                    throw new InvalidOperationException($"Did not read {length} bytes for the {header} chunk, only found: {total}.");
+                    throw new InvalidOperationException($"Did not read {length} bytes for the {header.Name} chunk, only found: {total}.");
                 }
             }
 
@@ -310,7 +320,7 @@
             var read = ReadFully(stream, crc, 0, crc.Length);
             if (read != 4)
             {
-                throw new InvalidOperationException($"Did not read 4 bytes for the CRC of the {header} chunk, only found: {read}.");
+                throw new InvalidOperationException($"Did not read 4 bytes for the CRC of the {header.Name} chunk, only found: {read}.");
             }
 
             var result = (int)Crc32.Calculate(Encoding.ASCII.GetBytes(header.Name), data);

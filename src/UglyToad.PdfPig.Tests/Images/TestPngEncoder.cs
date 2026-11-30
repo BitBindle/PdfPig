@@ -107,6 +107,25 @@ namespace UglyToad.PdfPig.Tests.Images
             return output.ToArray();
         }
 
+        /// <summary>
+        /// Insert a chunk before the first chunk named <paramref name="before"/> of a PNG.
+        /// </summary>
+        public static byte[] InsertChunk(byte[] png, string before, string name, byte[] data)
+        {
+            var offset = 8;
+            while (Encoding.ASCII.GetString(png, offset + 4, 4) != before)
+            {
+                var length = (png[offset] << 24) | (png[offset + 1] << 16) | (png[offset + 2] << 8) | png[offset + 3];
+                offset += length + 12;
+            }
+
+            var output = new MemoryStream();
+            output.Write(png, 0, offset);
+            WriteChunk(output, name, data);
+            output.Write(png, offset, png.Length - offset);
+            return output.ToArray();
+        }
+
         private static void WriteImage(Stream raw, int width, int height, byte bitDepth, int spp, Func<int, int, int, int> sample, ref int rowCounter)
         {
             var bitsPerPixel = bitDepth * spp;
