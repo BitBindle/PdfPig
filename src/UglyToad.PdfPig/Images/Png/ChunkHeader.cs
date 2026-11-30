@@ -56,7 +56,7 @@
         /// <inheritdoc />
         public override string ToString()
         {
-            return $"{Name} at {Position} (length: {Length}).";
+            return Position < 0 ? $"{Name} (length: {Length})." : $"{Name} at {Position} (length: {Length}).";
         }
     }
 }
