@@ -317,6 +317,77 @@ namespace UglyToad.PdfPig.Tests.Images
             Assert.Equal(255, png.GetPixel(1, 1).A);
         }
 
+        [Theory]
+        [InlineData(TestPngEncoder.Gray, 1, new byte[] { 0, 2 }, 0)] // As libpng does, only the low bit is used.
+        [InlineData(TestPngEncoder.Gray, 4, new byte[] { 0, 0x13 }, 3)]
+        [InlineData(TestPngEncoder.Gray, 8, new byte[] { 1, 5 }, 5)]
+        public void KeySampleAboveTheBitDepthIsMaskedToTheBitDepth(byte colorType, byte bitDepth, byte[] trns, int key)
+        {
+            var samples = new[] { key, key == 0 ? 1 : 0 };
+            var png = Png.Open(TestPngEncoder.Encode(2, 1, bitDepth, colorType, samples, interlaced: false, trns: trns));
+
+            Assert.Equal(new[] { (ushort)key }, png.Data.TransparentColor);
+            Assert.Equal(0, png.GetPixel(0, 0).A);
+            Assert.Equal(255, png.GetPixel(1, 0).A);
+        }
+
+        [Fact]
+        public void SecondTransparencyChunkIsIgnored()
+        {
+            var bytes = TestPngEncoder.Encode(2, 1, 8, TestPngEncoder.Gray, [5, 6], interlaced: false, trns: [0, 5]);
+            bytes = TestPngEncoder.InsertChunk(bytes, "IDAT", "tRNS", [0, 6]);
+
+            var png = Png.Open(bytes);
+
+            Assert.Equal(new ushort[] { 5 }, png.Data.TransparentColor);
+            Assert.Equal(0, png.GetPixel(0, 0).A);
+            Assert.Equal(255, png.GetPixel(1, 0).A);
+        }
+
+        [Fact]
+        public void TransparencyChunkAfterAnInvalidOneIsUsed()
+        {
+            // The first chunk has the length of an RGB key, so it is ignored and does not count as a tRNS chunk.
+            var bytes = TestPngEncoder.Encode(2, 1, 8, TestPngEncoder.Gray, [5, 6], interlaced: false, trns: [0, 5, 0, 5, 0, 5]);
+            bytes = TestPngEncoder.InsertChunk(bytes, "IDAT", "tRNS", [0, 6]);
+
+            var png = Png.Open(bytes);
+
+            Assert.Equal(new ushort[] { 6 }, png.Data.TransparentColor);
+            Assert.Equal(255, png.GetPixel(0, 0).A);
+            Assert.Equal(0, png.GetPixel(1, 0).A);
+        }
+
+        [Fact]
+        public void SecondPaletteTransparencyChunkIsIgnored()
+        {
+            var bytes = TestPngEncoder.Encode(2, 1, 8, TestPngEncoder.Palette, [0, 1], interlaced: false,
+                plte: [10, 10, 10, 20, 20, 20], trns: [0]);
+            bytes = TestPngEncoder.InsertChunk(bytes, "IDAT", "tRNS", [255, 0]);
+
+            var png = Png.Open(bytes);
+
+            Assert.Equal(0, png.GetPixel(0, 0).A);
+            Assert.Equal(255, png.GetPixel(1, 0).A);
+        }
+
+        [Theory]
+        [InlineData(TestPngEncoder.Gray, new byte[] { 0, 5 })]
+        [InlineData(TestPngEncoder.Palette, new byte[] { 0 })]
+        public void TransparencyChunkAfterTheImageDataIsIgnored(byte colorType, byte[] trns)
+        {
+            var plte = colorType == TestPngEncoder.Palette ? new byte[] { 10, 10, 10, 20, 20, 20 } : null;
+            var samples = colorType == TestPngEncoder.Palette ? new[] { 0, 1 } : new[] { 5, 6 };
+            var bytes = TestPngEncoder.Encode(2, 1, 8, colorType, samples, interlaced: false, plte: plte);
+            bytes = TestPngEncoder.InsertChunk(bytes, "IEND", "tRNS", trns);
+
+            var png = Png.Open(bytes);
+
+            Assert.False(png.HasAlphaChannel);
+            Assert.Null(png.Data.TransparentColor);
+            Assert.Equal(255, png.GetPixel(0, 0).A);
+        }
+
         private static void AssertPixelsMatchSource(Png png, byte colorType, byte bitDepth, int[] samples, byte[] palette, byte[] trns)
         {
             for (var y = 0; y < png.Height; y++)

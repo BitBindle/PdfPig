@@ -98,7 +98,11 @@
                 if (hasMask)
                 {
                     byte[] softMaskBytes = softMask.ToArray();
-                    if (image.MaskImage!.NeedsReverseDecode())
+
+                    // A soft mask gives the alpha. An explicit mask (an image mask) has the opposite meaning: with the
+                    // default Decode [0 1] a sample of 1 masks the pixel out, and the stencil conversion makes it 255.
+                    var maskImage = image.MaskImage!;
+                    if (maskImage.IsImageMask != maskImage.NeedsReverseDecode())
                     {
                         getAlphaChannel = i => Convert.ToByte(255 - softMaskBytes[i]);
                     }

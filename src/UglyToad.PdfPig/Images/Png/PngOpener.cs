@@ -47,6 +47,8 @@
             var imageHeader = ReadImageHeader(stream, crc);
 
             var hasEncounteredImageEnd = false;
+            var hasEncounteredImageData = false;
+            var hasTransparency = false;
 
             Palette? palette = null;
             ushort[]? transparentColor = null;
@@ -96,6 +98,11 @@
                         }
                     }
 
+                    if (header.Name == "IDAT")
+                    {
+                        hasEncounteredImageData = true;
+                    }
+
                     if (header.Name == "IDAT" && settings?.ChunkVisitor is null)
                     {
                         // Read the image data straight into the buffer, without a separate array for each chunk.
@@ -137,14 +144,22 @@
                         switch (header.Name)
                         {
                             case "tRNS":
+                                // As libpng does, ignore a tRNS chunk after the image data or after a tRNS chunk that was used.
+                                if (hasEncounteredImageData || hasTransparency)
+                                {
+                                    break;
+                                }
+
                                 // Add transparency to palette, if the PLTE chunk has been read.
                                 if (palette != null)
                                 {
                                     palette.SetAlphaValues(bytes);
+                                    hasTransparency = true;
                                 }
                                 else
                                 {
                                     transparentColor = ReadTransparentColor(imageHeader, bytes);
+                                    hasTransparency = transparentColor != null;
                                 }
                                 break;
                         }
@@ -208,8 +223,8 @@
 
         /// <summary>
         /// Reads the key color of a tRNS chunk for a grayscale (one 2-byte sample) or RGB image (three 2-byte samples).
-        /// As libpng does, ignores a chunk with the wrong length or for a color type with an alpha channel. Also ignores a key
-        /// with a sample above the maximum for the bit depth, since no pixel can have that color.
+        /// As libpng does, ignores a chunk with the wrong length or for a color type with an alpha channel, and masks a sample
+        /// above the maximum for the bit depth to the bits of that depth.
         /// </summary>
         private static ushort[]? ReadTransparentColor(ImageHeader imageHeader, byte[] bytes)
         {
@@ -236,12 +251,7 @@
             for (var i = 0; i < samples; i++)
             {
                 var value = BinaryPrimitives.ReadUInt16BigEndian(bytes.AsSpan(i * 2, 2));
-                if (value > maximum)
-                {
-                    return null;
-                }
-
-                result[i] = value;
+                result[i] = (ushort)(value & maximum);
             }
 
             return result;
