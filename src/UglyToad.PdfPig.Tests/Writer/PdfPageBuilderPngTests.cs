@@ -2,6 +2,7 @@ namespace UglyToad.PdfPig.Tests.Writer
 {
     using UglyToad.PdfPig.Content;
     using UglyToad.PdfPig.Core;
+    using UglyToad.PdfPig.Filters;
     using UglyToad.PdfPig.Tests.Images;
     using UglyToad.PdfPig.Tokens;
     using UglyToad.PdfPig.Writer;
@@ -147,6 +148,131 @@ namespace UglyToad.PdfPig.Tests.Writer
             AssertSamples(image, source, 8, 3, sourceOffset: 0, 4, reduceTo8Bits: true);
         }
 
+        [Theory]
+        [InlineData(TestPngEncoder.Gray, 1)]
+        [InlineData(TestPngEncoder.Gray, 2)]
+        [InlineData(TestPngEncoder.Gray, 4)]
+        [InlineData(TestPngEncoder.Gray, 8)]
+        [InlineData(TestPngEncoder.Rgb, 8)]
+        public void KeyColorOfTransparencyChunkIsAColorKeyMask(byte colorType, byte bitDepth)
+        {
+            foreach (var interlaced in new[] { false, true })
+            {
+                var source = CreateImageWithKeyColor(11, 6, colorType, bitDepth, interlaced, out var key);
+
+                var image = AddAndReadBack(source.Bytes, new PdfDocumentBuilder());
+
+                Assert.Equal(bitDepth, image.BitsPerComponent);
+                Assert.False(image.ImageDictionary.ContainsKey(NameToken.Smask));
+
+                // A color key mask: the minimum and the maximum of each component are the key sample, so exactly the
+                // pixels whose (unchanged) samples equal the key are masked.
+                var mask = Assert.IsType<ArrayToken>(image.ImageDictionary.Data[NameToken.Mask.Data]);
+                Assert.Equal(key.Length * 2, mask.Length);
+                for (var c = 0; c < key.Length; c++)
+                {
+                    Assert.Equal(key[c], ((NumericToken)mask[c * 2]).Int);
+                    Assert.Equal(key[c], ((NumericToken)mask[(c * 2) + 1]).Int);
+                }
+
+                var spp = TestPngEncoder.SamplesPerPixel(colorType);
+                AssertSamples(image, source, bitDepth, spp, sourceOffset: 0, spp, reduceTo8Bits: false);
+            }
+        }
+
+        [Theory]
+        [InlineData(TestPngEncoder.Gray, 1.7, false, 16)]
+        [InlineData(TestPngEncoder.Rgb, 1.7, false, 16)]
+        [InlineData(TestPngEncoder.Gray, 1.4, false, 8)]
+        [InlineData(TestPngEncoder.Rgb, 1.4, false, 8)]
+        [InlineData(TestPngEncoder.Gray, 1.7, true, 8)]
+        [InlineData(TestPngEncoder.Rgb, 1.7, true, 8)]
+        public void SixteenBitKeyColorIsAnExplicitMask(byte colorType, double version, bool pdfA1, int expectedBitsPerComponent)
+        {
+            var spp = TestPngEncoder.SamplesPerPixel(colorType);
+            var key = new[] { 0x1234, 0x8000, 0xF0F0 }.Take(spp).ToArray();
+
+            // The second pixel differs from the key only below 8 bits: each of its components reduces to the same 8 bits as
+            // the key component, so a color key mask on the reduced samples would mask it too, and so would a reader which
+            // compares a 16-bit color key with 8-bit samples.
+            var nearKey = key.Select(k => k + 1).ToArray();
+            for (var c = 0; c < spp; c++)
+            {
+                Assert.Equal(((key[c] * 255) + 32767) / 65535, ((nearKey[c] * 255) + 32767) / 65535);
+            }
+
+            var source = CreateImageWithKeyColor(13, 5, colorType, 16, interlaced: false, key, nearKey);
+
+            var builder = pdfA1 ? new PdfDocumentBuilder { ArchiveStandard = PdfAStandard.A1B } : new PdfDocumentBuilder(version);
+
+            var pdf = Build(source.Bytes, builder);
+            using var document = PdfDocument.Open(pdf);
+            var image = document.GetPage(1).GetImages().Single();
+
+            Assert.Equal(expectedBitsPerComponent, image.BitsPerComponent);
+            Assert.False(image.ImageDictionary.ContainsKey(NameToken.Smask));
+            AssertSamples(image, source, expectedBitsPerComponent, spp, sourceOffset: 0, spp, reduceTo8Bits: expectedBitsPerComponent == 8);
+
+            var mask = Assert.IsType<StreamToken>(image.ImageDictionary.Data[NameToken.Mask.Data]);
+            Assert.NotNull(image.MaskImage);
+            Assert.Equal(BooleanToken.True, mask.StreamDictionary.Data[NameToken.ImageMask.Data]);
+            Assert.Equal(1, ((NumericToken)mask.StreamDictionary.Data[NameToken.BitsPerComponent.Data]).Int);
+            Assert.Equal(source.Width, ((NumericToken)mask.StreamDictionary.Data[NameToken.Width.Data]).Int);
+            Assert.Equal(source.Height, ((NumericToken)mask.StreamDictionary.Data[NameToken.Height.Data]).Int);
+            Assert.False(mask.StreamDictionary.ContainsKey(NameToken.ColorSpace));
+
+            var maskBytes = mask.Decode(DefaultFilterProvider.Instance).Span;
+            var rowBytes = (source.Width + 7) / 8;
+            Assert.Equal(rowBytes * source.Height, maskBytes.Length);
+
+            var keyPixels = 0;
+            for (var y = 0; y < source.Height; y++)
+            {
+                for (var x = 0; x < source.Width; x++)
+                {
+                    var pixel = (y * source.Width) + x;
+                    var isKey = Enumerable.Range(0, spp).All(c => source.Samples[(pixel * spp) + c] == key[c]);
+                    keyPixels += isKey ? 1 : 0;
+
+                    var bit = (maskBytes[(y * rowBytes) + (x / 8)] >> (7 - (x % 8))) & 1;
+                    Assert.True((isKey ? 1 : 0) == bit, $"Mask bit of pixel ({x}, {y}): expected {(isKey ? 1 : 0)}, got {bit}.");
+                }
+            }
+
+            Assert.True(keyPixels > 0);
+        }
+
+        [Fact]
+        public void PdfA1KeyColorIsAColorKeyMask()
+        {
+            var source = CreateImageWithKeyColor(7, 3, TestPngEncoder.Rgb, 8, interlaced: false, out var key);
+
+            var image = AddAndReadBack(source.Bytes, new PdfDocumentBuilder { ArchiveStandard = PdfAStandard.A1B });
+
+            Assert.False(image.ImageDictionary.ContainsKey(NameToken.Smask));
+            var mask = Assert.IsType<ArrayToken>(image.ImageDictionary.Data[NameToken.Mask.Data]);
+            Assert.Equal(key.SelectMany(k => new[] { k, k }), mask.Data.Select(t => ((NumericToken)t).Int));
+        }
+
+        [Theory]
+        [InlineData(TestPngEncoder.Gray, 8, new byte[] { 0, 1, 0, 2, 0, 3 })] // RGB length for a gray image.
+        [InlineData(TestPngEncoder.Rgb, 8, new byte[] { 0, 1 })] // Gray length for an RGB image.
+        [InlineData(TestPngEncoder.Gray, 4, new byte[] { 0, 16 })] // Above 15, the maximum of 4 bits.
+        [InlineData(TestPngEncoder.GrayAlpha, 8, new byte[] { 0, 1 })] // Not allowed with an alpha channel.
+        [InlineData(TestPngEncoder.Rgba, 8, new byte[] { 0, 1, 0, 2, 0, 3 })]
+        public void InvalidTransparencyChunkIsIgnored(byte colorType, byte bitDepth, byte[] trns)
+        {
+            var spp = TestPngEncoder.SamplesPerPixel(colorType);
+            var samples = Enumerable.Range(0, 4 * 3 * spp).Select(i => i % (1 << bitDepth)).ToArray();
+            var bytes = TestPngEncoder.Encode(4, 3, bitDepth, colorType, samples, interlaced: false, trns: trns);
+
+            var image = AddAndReadBack(bytes, new PdfDocumentBuilder());
+
+            Assert.False(image.ImageDictionary.ContainsKey(NameToken.Mask));
+            var hasAlpha = colorType == TestPngEncoder.GrayAlpha || colorType == TestPngEncoder.Rgba;
+            Assert.Equal(hasAlpha, image.ImageDictionary.ContainsKey(NameToken.Smask));
+        }
+
 #if NET
         [Theory]
         [InlineData(false, 2)]
@@ -226,19 +352,57 @@ namespace UglyToad.PdfPig.Tests.Writer
 
         private static IPdfImage AddAndReadBack(byte[] pngBytes, PdfDocumentBuilder builder)
         {
-            byte[] pdf;
-            using (builder)
-            {
-                var page = builder.AddPage(PageSize.A4);
-                page.AddPng(pngBytes, new PdfRectangle(0, 0, 100, 100));
-                pdf = builder.Build();
-            }
-
-            using (var document = PdfDocument.Open(pdf))
+            using (var document = PdfDocument.Open(Build(pngBytes, builder)))
             {
                 return document.GetPage(1).GetImages().Single();
             }
         }
+
+        private static byte[] Build(byte[] pngBytes, PdfDocumentBuilder builder)
+        {
+            using (builder)
+            {
+                var page = builder.AddPage(PageSize.A4);
+                page.AddPng(pngBytes, new PdfRectangle(0, 0, 100, 100));
+                return builder.Build();
+            }
+        }
+
+        /// <summary>
+        /// A grayscale or RGB image with a tRNS key color, which is the color of the first pixel and of about a quarter of the others.
+        /// </summary>
+        private static TestImage CreateImageWithKeyColor(int width, int height, byte colorType, byte bitDepth, bool interlaced, out int[] key)
+        {
+            var source = CreateImage(width, height, colorType, bitDepth, interlaced, transparentPalette: false);
+            key = source.Samples.Take(TestPngEncoder.SamplesPerPixel(colorType)).ToArray();
+            return CreateImageWithKeyColor(width, height, colorType, bitDepth, interlaced, key, secondPixel: null);
+        }
+
+        /// <summary>
+        /// A grayscale or RGB image with the tRNS key color <paramref name="key"/>, which is the color of the first pixel and of
+        /// about a quarter of the others, and optionally the given color for the second pixel.
+        /// </summary>
+        private static TestImage CreateImageWithKeyColor(int width, int height, byte colorType, byte bitDepth, bool interlaced, int[] key, int[] secondPixel)
+        {
+            var source = CreateImage(width, height, colorType, bitDepth, interlaced, transparentPalette: false);
+            var spp = TestPngEncoder.SamplesPerPixel(colorType);
+            var samples = source.Samples;
+
+            for (var pixel = 0; pixel < width * height; pixel += 4)
+            {
+                Array.Copy(key, 0, samples, pixel * spp, spp);
+            }
+
+            if (secondPixel != null)
+            {
+                Array.Copy(secondPixel, 0, samples, spp, spp);
+            }
+
+            var bytes = TestPngEncoder.Encode(width, height, bitDepth, colorType, samples, interlaced, trns: KeyChunk(key));
+            return source with { Bytes = bytes };
+        }
+
+        private static byte[] KeyChunk(int[] key) => key.SelectMany(k => new[] { (byte)(k >> 8), (byte)k }).ToArray();
 
         private static TestImage CreateImage(int width, int height, byte colorType, byte bitDepth, bool interlaced, bool transparentPalette)
         {
