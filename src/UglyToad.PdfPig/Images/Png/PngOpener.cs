@@ -94,7 +94,7 @@
                         if (header.Length + 4L > remaining)
                         {
                             throw new InvalidOperationException(
-                                $"The {header} chunk needs {header.Length + 4L} bytes for its data and CRC, but the stream has only {Math.Max(remaining, 0)} bytes left.");
+                                $"The {header.Name} chunk at {header.Position} needs {header.Length + 4L} bytes for its data and CRC, but the stream has only {Math.Max(remaining, 0)} bytes left.");
                         }
                     }
 
@@ -279,7 +279,7 @@
                 position += read;
                 if (read != count)
                 {
-                    throw new InvalidOperationException($"Did not read {header.Length} bytes for the {header} chunk, only found: {position - start}.");
+                    throw new InvalidOperationException($"Did not read {header.Length} bytes for the {header.Name} chunk, only found: {position - start}.");
                 }
             }
 
@@ -308,7 +308,7 @@
                 total += read;
                 if (total < buffer.Length)
                 {
-                    throw new InvalidOperationException($"Did not read {length} bytes for the {header} chunk, only found: {total}.");
+                    throw new InvalidOperationException($"Did not read {length} bytes for the {header.Name} chunk, only found: {total}.");
                 }
             }
 
@@ -320,7 +320,7 @@
             var read = ReadFully(stream, crc, 0, crc.Length);
             if (read != 4)
             {
-                throw new InvalidOperationException($"Did not read 4 bytes for the CRC of the {header} chunk, only found: {read}.");
+                throw new InvalidOperationException($"Did not read 4 bytes for the CRC of the {header.Name} chunk, only found: {read}.");
             }
 
             var result = (int)Crc32.Calculate(Encoding.ASCII.GetBytes(header.Name), data);
