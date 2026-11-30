@@ -3,6 +3,7 @@ namespace UglyToad.PdfPig.Tests.Writer
     using UglyToad.PdfPig.Content;
     using UglyToad.PdfPig.Core;
     using UglyToad.PdfPig.Filters;
+    using UglyToad.PdfPig.Images.Png;
     using UglyToad.PdfPig.Tests.Images;
     using UglyToad.PdfPig.Tokens;
     using UglyToad.PdfPig.Writer;
@@ -187,7 +188,9 @@ namespace UglyToad.PdfPig.Tests.Writer
         [InlineData(TestPngEncoder.Rgb, 1.4, false, 8)]
         [InlineData(TestPngEncoder.Gray, 1.7, true, 8)]
         [InlineData(TestPngEncoder.Rgb, 1.7, true, 8)]
-        public void SixteenBitKeyColorIsAnExplicitMask(byte colorType, double version, bool pdfA1, int expectedBitsPerComponent)
+        [InlineData(TestPngEncoder.Gray, 1.7, false, 16, true)]
+        [InlineData(TestPngEncoder.Rgb, 1.4, false, 8, true)]
+        public void SixteenBitKeyColorIsAnExplicitMask(byte colorType, double version, bool pdfA1, int expectedBitsPerComponent, bool interlaced = false)
         {
             var spp = TestPngEncoder.SamplesPerPixel(colorType);
             var key = new[] { 0x1234, 0x8000, 0xF0F0 }.Take(spp).ToArray();
@@ -201,7 +204,7 @@ namespace UglyToad.PdfPig.Tests.Writer
                 Assert.Equal(((key[c] * 255) + 32767) / 65535, ((nearKey[c] * 255) + 32767) / 65535);
             }
 
-            var source = CreateImageWithKeyColor(13, 5, colorType, 16, interlaced: false, key, nearKey);
+            var source = CreateImageWithKeyColor(13, 5, colorType, 16, interlaced, key, nearKey);
 
             var builder = pdfA1 ? new PdfDocumentBuilder { ArchiveStandard = PdfAStandard.A1B } : new PdfDocumentBuilder(version);
 
@@ -240,6 +243,19 @@ namespace UglyToad.PdfPig.Tests.Writer
             }
 
             Assert.True(keyPixels > 0);
+
+            // Reading the image back as a PNG makes only the key pixels transparent.
+            Assert.True(image.TryGetPng(out var pngBytes));
+            var png = Png.Open(pngBytes);
+            for (var y = 0; y < source.Height; y++)
+            {
+                for (var x = 0; x < source.Width; x++)
+                {
+                    var pixel = (y * source.Width) + x;
+                    var isKey = Enumerable.Range(0, spp).All(c => source.Samples[(pixel * spp) + c] == key[c]);
+                    Assert.True((isKey ? 0 : 255) == png.GetPixel(x, y).A, $"Alpha of pixel ({x}, {y}): expected {(isKey ? 0 : 255)}, got {png.GetPixel(x, y).A}.");
+                }
+            }
         }
 
         [Fact]
@@ -254,10 +270,21 @@ namespace UglyToad.PdfPig.Tests.Writer
             Assert.Equal(key.SelectMany(k => new[] { k, k }), mask.Data.Select(t => ((NumericToken)t).Int));
         }
 
+        [Fact]
+        public void KeySampleAboveTheBitDepthIsMaskedToTheBitDepth()
+        {
+            var samples = Enumerable.Range(0, 4 * 3).Select(i => i % 16).ToArray();
+            var bytes = TestPngEncoder.Encode(4, 3, 4, TestPngEncoder.Gray, samples, interlaced: false, trns: [0, 0x13]);
+
+            var image = AddAndReadBack(bytes, new PdfDocumentBuilder());
+
+            var mask = Assert.IsType<ArrayToken>(image.ImageDictionary.Data[NameToken.Mask.Data]);
+            Assert.Equal(new[] { 3, 3 }, mask.Data.Select(t => ((NumericToken)t).Int));
+        }
+
         [Theory]
         [InlineData(TestPngEncoder.Gray, 8, new byte[] { 0, 1, 0, 2, 0, 3 })] // RGB length for a gray image.
         [InlineData(TestPngEncoder.Rgb, 8, new byte[] { 0, 1 })] // Gray length for an RGB image.
-        [InlineData(TestPngEncoder.Gray, 4, new byte[] { 0, 16 })] // Above 15, the maximum of 4 bits.
         [InlineData(TestPngEncoder.GrayAlpha, 8, new byte[] { 0, 1 })] // Not allowed with an alpha channel.
         [InlineData(TestPngEncoder.Rgba, 8, new byte[] { 0, 1, 0, 2, 0, 3 })]
         public void InvalidTransparencyChunkIsIgnored(byte colorType, byte bitDepth, byte[] trns)
