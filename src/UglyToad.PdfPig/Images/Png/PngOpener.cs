@@ -13,6 +13,12 @@
         /// </summary>
         private const int MaximumDeflateRatio = 1032;
 
+        /// <summary>
+        /// The most bytes of chunk data read at once from a stream which cannot seek. The buffer of a chunk grows only with
+        /// the data the stream really gives, so a short stream cannot make the opener allocate the length a header states.
+        /// </summary>
+        private const int MaximumReadSize = 64 * 1024;
+
         public static Png Open(Stream stream, IChunkVisitor? chunkVisitor = null) => Open(stream, new PngOpenerSettings
         {
             ChunkVisitor = chunkVisitor
@@ -78,6 +84,18 @@
                         throw new InvalidOperationException($"The {header} chunk has a negative length.");
                     }
 
+                    // Refuse a chunk which does not fit in the rest of the stream before allocating for it. A stream which
+                    // cannot seek is read in pieces of bounded size instead.
+                    if (stream.CanSeek)
+                    {
+                        var remaining = stream.Length - stream.Position;
+                        if (header.Length + 4L > remaining)
+                        {
+                            throw new InvalidOperationException(
+                                $"The {header} chunk needs {header.Length + 4L} bytes for its data and CRC, but the stream has only {Math.Max(remaining, 0)} bytes left.");
+                        }
+                    }
+
                     if (header.Name == "IDAT" && settings?.ChunkVisitor is null)
                     {
                         // Read the image data straight into the buffer, without a separate array for each chunk.
@@ -85,12 +103,7 @@
                         continue;
                     }
 
-                    var bytes = new byte[header.Length];
-                    var read = ReadFully(stream, bytes, 0, bytes.Length);
-                    if (read != bytes.Length)
-                    {
-                        throw new InvalidOperationException($"Did not read {header.Length} bytes for the {header} header, only found: {read}.");
-                    }
+                    var bytes = ReadChunkData(stream, header);
 
                     if (header.IsCritical)
                     {
@@ -242,18 +255,54 @@
                 throw new InvalidOperationException($"The PNG image data is too large: {header}.");
             }
 
-            memoryStream.SetLength(start + header.Length);
-            var buffer = memoryStream.GetBuffer();
-
-            var read = ReadFully(stream, buffer, start, header.Length);
-            if (read != header.Length)
+            // The caller checked the length against a stream which can seek, so the buffer can take it at once. Otherwise
+            // grow the buffer with each piece read, MemoryStream at least doubles its capacity when it grows.
+            var pieceSize = stream.CanSeek ? header.Length : MaximumReadSize;
+            var end = start + header.Length;
+            var position = start;
+            while (position < end)
             {
-                throw new InvalidOperationException($"Did not read {header.Length} bytes for the {header} header, only found: {read}.");
+                var count = Math.Min(pieceSize, end - position);
+                memoryStream.SetLength(position + count);
+
+                var read = ReadFully(stream, memoryStream.GetBuffer(), position, count);
+                position += read;
+                if (read != count)
+                {
+                    throw new InvalidOperationException($"Did not read {header.Length} bytes for the {header} chunk, only found: {position - start}.");
+                }
             }
 
-            ReadAndCheckCrc(stream, header, buffer.AsSpan(start, header.Length), crc);
+            ReadAndCheckCrc(stream, header, memoryStream.GetBuffer().AsSpan(start, header.Length), crc);
 
             memoryStream.Position = memoryStream.Length;
+        }
+
+        /// <summary>
+        /// Reads the data of a chunk into an array of its length. From a stream which can seek, the caller checked the
+        /// length against the rest of the stream. From a stream which cannot, the array grows with the data read.
+        /// </summary>
+        private static byte[] ReadChunkData(Stream stream, ChunkHeader header)
+        {
+            var length = header.Length;
+            var buffer = new byte[stream.CanSeek ? length : Math.Min(length, MaximumReadSize)];
+            var total = 0;
+            while (total < length)
+            {
+                if (total == buffer.Length)
+                {
+                    Array.Resize(ref buffer, (int)Math.Min(buffer.Length * 2L, length));
+                }
+
+                var read = ReadFully(stream, buffer, total, buffer.Length - total);
+                total += read;
+                if (total < buffer.Length)
+                {
+                    throw new InvalidOperationException($"Did not read {length} bytes for the {header} chunk, only found: {total}.");
+                }
+            }
+
+            return buffer;
         }
 
         private static void ReadAndCheckCrc(Stream stream, ChunkHeader header, ReadOnlySpan<byte> data, byte[] crc)
@@ -261,7 +310,7 @@
             var read = ReadFully(stream, crc, 0, crc.Length);
             if (read != 4)
             {
-                throw new InvalidOperationException($"Did not read 4 bytes for the CRC, only found: {read}.");
+                throw new InvalidOperationException($"Did not read 4 bytes for the CRC of the {header} chunk, only found: {read}.");
             }
 
             var result = (int)Crc32.Calculate(Encoding.ASCII.GetBytes(header.Name), data);
@@ -295,7 +344,8 @@
         {
             chunkHeader = default;
 
-            var position = stream.Position;
+            // A stream which cannot seek has no position, the header then shows none.
+            var position = stream.CanSeek ? stream.Position : -1;
             if (!StreamHelper.TryReadHeaderBytes(stream, out var headerBytes))
             {
                 return false;
@@ -328,14 +378,14 @@
             }
 
             var ihdrBytes = new byte[13];
-            var read = stream.Read(ihdrBytes, 0, ihdrBytes.Length);
+            var read = ReadFully(stream, ihdrBytes, 0, ihdrBytes.Length);
 
             if (read != 13)
             {
                 throw new InvalidOperationException($"Did not read 13 bytes for the IHDR, only found: {read}.");
             }
 
-            read = stream.Read(crc, 0, crc.Length);
+            read = ReadFully(stream, crc, 0, crc.Length);
             if (read != 4)
             {
                 throw new InvalidOperationException($"Did not read 4 bytes for the CRC, only found: {read}.");
