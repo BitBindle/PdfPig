@@ -816,7 +816,8 @@
 
             var isPdfA1 = documentBuilder.ArchiveStandard == PdfAStandard.A1B || documentBuilder.ArchiveStandard == PdfAStandard.A1A;
 
-            // PDF/A-1 allows no soft masks, and 16 bits per component need PDF 1.5.
+            // PDF/A-1 allows no soft masks, and 16 bits per component need PDF 1.5. The color key mask or explicit mask
+            // for a tRNS key color is masking, which PDF/A-1 allows, so it is written for every version.
             var imageData = PngImageData.Create(
                 png,
                 includeAlpha: !isPdfA1,
@@ -861,6 +862,27 @@
             if (smaskReference != null)
             {
                 imgDictionary.Add(NameToken.Smask, smaskReference);
+            }
+
+            if (imageData.ColorKeyMask is { } colorKeyMask)
+            {
+                imgDictionary.Add(NameToken.Mask, colorKeyMask);
+            }
+            else if (imageData.ExplicitMask is { } explicitMask)
+            {
+                var maskDictionary = new Dictionary<NameToken, IToken>
+                {
+                    {NameToken.Type, NameToken.Xobject},
+                    {NameToken.Subtype, NameToken.Image},
+                    {NameToken.Width, widthToken},
+                    {NameToken.Height, heightToken},
+                    {NameToken.ImageMask, BooleanToken.True},
+                    {NameToken.BitsPerComponent, new NumericToken(1)},
+                    {NameToken.Length, new NumericToken(explicitMask.Length)},
+                    {NameToken.Filter, NameToken.FlateDecode}
+                };
+
+                imgDictionary.Add(NameToken.Mask, documentBuilder.AddImage(new DictionaryToken(maskDictionary), explicitMask));
             }
 
             var reference = documentBuilder.AddImage(new DictionaryToken(imgDictionary), imageData.Color);

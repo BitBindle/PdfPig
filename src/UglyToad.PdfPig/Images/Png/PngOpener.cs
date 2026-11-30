@@ -43,6 +43,7 @@
             var hasEncounteredImageEnd = false;
 
             Palette? palette = null;
+            ushort[]? transparentColor = null;
 
             var (bytesPerPixel, samplesPerPixel) = Decoder.GetBytesAndSamplesPerPixel(imageHeader);
 
@@ -128,6 +129,10 @@
                                 {
                                     palette.SetAlphaValues(bytes);
                                 }
+                                else
+                                {
+                                    transparentColor = ReadTransparentColor(imageHeader, bytes);
+                                }
                                 break;
                         }
                     }
@@ -179,10 +184,54 @@
 
             bytesOut = Decoder.Decode(bytesOut, imageHeader, bytesPerPixel, samplesPerPixel);
 
-            return new Png(imageHeader, new RawPngData(bytesOut, bytesPerPixel, samplesPerPixel, palette, imageHeader), palette?.HasAlphaValues ?? false)
+            var data = new RawPngData(bytesOut, bytesPerPixel, samplesPerPixel, palette, imageHeader, transparentColor);
+            var hasTransparencyChunk = (palette?.HasAlphaValues ?? false) || transparentColor != null;
+
+            return new Png(imageHeader, data, hasTransparencyChunk)
             {
                 CompressedDataLength = compressedLength
             };
+        }
+
+        /// <summary>
+        /// Reads the key color of a tRNS chunk for a grayscale (one 2-byte sample) or RGB image (three 2-byte samples).
+        /// As libpng does, ignores a chunk with the wrong length or for a color type with an alpha channel. Also ignores a key
+        /// with a sample above the maximum for the bit depth, since no pixel can have that color.
+        /// </summary>
+        private static ushort[]? ReadTransparentColor(ImageHeader imageHeader, byte[] bytes)
+        {
+            int samples;
+            switch (imageHeader.ColorType)
+            {
+                case ColorType.None:
+                    samples = 1;
+                    break;
+                case ColorType.ColorUsed:
+                    samples = 3;
+                    break;
+                default:
+                    return null;
+            }
+
+            if (bytes.Length != samples * 2)
+            {
+                return null;
+            }
+
+            var maximum = (1 << imageHeader.BitDepth) - 1;
+            var result = new ushort[samples];
+            for (var i = 0; i < samples; i++)
+            {
+                var value = BinaryPrimitives.ReadUInt16BigEndian(bytes.AsSpan(i * 2, 2));
+                if (value > maximum)
+                {
+                    return null;
+                }
+
+                result[i] = value;
+            }
+
+            return result;
         }
 
         private static void ReadImageDataChunk(Stream stream, MemoryStream memoryStream, ChunkHeader header, byte[] crc)
