@@ -9,7 +9,8 @@ namespace UglyToad.PdfPig.Tests.Integration
     using UglyToad.PdfPig.Tokens;
 
     /// <summary>
-    /// Form field trees, marked-content sequences and image dictionaries that nest deeply or refer back to themselves.
+    /// Form field trees, marked-content sequences, image dictionaries and Type 4 functions that nest deeply or refer back to
+    /// themselves.
     /// </summary>
     public class NestedStructureTests
     {
@@ -236,6 +237,85 @@ namespace UglyToad.PdfPig.Tests.Integration
             }
 
             return (arrays, token);
+        }
+
+        [Fact]
+        public void ImageWhoseMaskIsItself()
+        {
+            using var document = PdfDocument.Open(BuildImageWithMasks("q 10 0 0 10 0 0 cm /Im0 Do Q", 1, " /Mask 5 0 R"));
+
+            AssertMaskIsRead(Assert.Single(document.GetPage(1).GetImages()));
+        }
+
+        [Fact]
+        public void ImageInMarkedContentWhoseMaskIsItself()
+        {
+            // An image drawn inside marked content is read, with its mask, while the page is read.
+            using var document = PdfDocument.Open(BuildImageWithMasks("/Figure << /MCID 0 >> BDC q 10 0 0 10 0 0 cm /Im0 Do Q EMC", 1, " /Mask 5 0 R"));
+
+            AssertMaskIsRead(Assert.Single(Assert.Single(document.GetPage(1).GetMarkedContents()).Images));
+        }
+
+        [Fact]
+        public void ImageWithALongChainOfMasks()
+        {
+            using var document = PdfDocument.Open(BuildImageWithMasks("q 10 0 0 10 0 0 cm /Im0 Do Q", 2_000, string.Empty));
+
+            AssertMaskIsRead(Assert.Single(document.GetPage(1).GetImages()));
+        }
+
+        /// <summary>
+        /// A page that draws image 5 with <paramref name="content"/>. Image 5 and the images after it are
+        /// <paramref name="count"/> image masks, each the /Mask of the one before; the last one ends with <paramref name="lastMask"/>.
+        /// </summary>
+        private static byte[] BuildImageWithMasks(string content, int count, string lastMask)
+        {
+            var objects = new List<string>
+            {
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>",
+                Stream(content),
+            };
+
+            for (var i = 0; i < count; i++)
+            {
+                var mask = i < count - 1 ? $" /Mask {6 + i} 0 R" : lastMask;
+                objects.Add($"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ImageMask true{mask} /Length 1 >>\nstream\n0\nendstream");
+            }
+
+            return BuildPdf(objects.ToArray());
+        }
+
+        /// <summary>
+        /// The mask of the image is read, but not the mask of the mask.
+        /// </summary>
+        private static void AssertMaskIsRead(IPdfImage image)
+        {
+            var mask = Assert.IsAssignableFrom<IPdfImage>(image.MaskImage);
+            Assert.True(mask.IsImageMask);
+            Assert.Null(mask.MaskImage);
+        }
+
+        [Fact]
+        public void Type4TintTransformThatCallsItselfTooOften()
+        {
+            // The procedure counts a depth down and calls itself twice per level: 2^18 - 1 calls, more steps than allowed.
+            const string body = "dup 0 gt { 1 sub 1 index 1 index true 2 index if pop pop 1 index 1 index true 2 index if pop pop } if";
+            const string program = "{ { " + body + " } 17 1 index 1 index true 2 index if pop pop pop pop }";
+
+            var pdf = BuildPdf(
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /ColorSpace << /CS0 6 0 R >> >> /Contents 4 0 R >>",
+                Stream("/CS0 cs 0 0 10 10 re f"),
+                $"<< /FunctionType 4 /Domain [0 1] /Range [0 1] /Length {program.Length} >>\nstream\n{program}\nendstream",
+                "[/Separation /Spot /DeviceGray 5 0 R]");
+
+            using var document = PdfDocument.Open(pdf);
+            var path = Assert.Single(document.GetPage(1).Paths);
+
+            Assert.Null(path.FillColor);
         }
 
         private static string Stream(string content)

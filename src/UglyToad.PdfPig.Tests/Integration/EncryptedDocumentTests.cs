@@ -161,6 +161,25 @@
             }
         }
 
+        [Theory]
+        [InlineData("indirect-cf-AES128.pdf")]
+        [InlineData("indirect-cf-AES256.pdf")]
+        [InlineData("indirect-crypt-filter-AES256.pdf")]
+        [InlineData("indirect-stmf-AES128.pdf")]
+        [InlineData("indirect-strf-AES128.pdf")]
+        [InlineData("indirect-cfm-AES128.pdf")]
+        public void CanOpenDocumentWithIndirectCryptFilters(string fileName)
+        {
+            // Owner password only, so the empty user password opens it. Each file has an indirect reference
+            // for at least one of /CF, the /StdCF filter, /StmF, /StrF and /CFM.
+            using (var document = PdfDocument.Open(IntegrationHelpers.GetSpecificTestDocumentPath(fileName)))
+            {
+                Assert.True(document.IsEncrypted);
+                Assert.Equal("Indirect crypt filters", document.Information.Title);
+                Assert.Equal("Hello World", document.GetPage(1).Text);
+            }
+        }
+
         [Fact]
         public void CancellationIsNotWrappedForEncryptedDocument()
         {
@@ -185,6 +204,32 @@
 
                 var ex = Assert.Throws<PdfDocumentEncryptedException>(() => document.GetPage<object>(1));
                 Assert.IsType<InvalidOperationException>(ex.InnerException);
+            }
+        }
+
+        [Theory]
+        [InlineData("indirect-o-AES128.pdf")]
+        [InlineData("indirect-u-AES128.pdf")]
+        public void CanOpenDocumentWithIndirectOwnerOrUserEntry(string fileName)
+        {
+            // Owner password only, so the empty user password opens it.
+            using (var document = PdfDocument.Open(IntegrationHelpers.GetSpecificTestDocumentPath(fileName)))
+            {
+                Assert.True(document.IsEncrypted);
+                Assert.Equal("Indirect owner and user strings", document.Information.Title);
+                Assert.Equal("Hello World", document.GetPage(1).Text);
+            }
+        }
+
+        [Fact]
+        public void HexStringIsNotDecryptedWithoutStringFilter()
+        {
+            // No /StrF, so strings use the Identity filter. The title is an unencrypted hex string.
+            using (var document = PdfDocument.Open(IntegrationHelpers.GetSpecificTestDocumentPath("hex-string-no-strf-AES128.pdf")))
+            {
+                Assert.True(document.IsEncrypted);
+                Assert.Equal("Unencrypted hex string", document.Information.Title);
+                Assert.Equal("Hello World", document.GetPage(1).Text);
             }
         }
 
